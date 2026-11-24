@@ -1508,7 +1508,9 @@ main { min-height: 60vh; padding-bottom: 60px; }
 /* KNOB: the two boxes: side by side, stacking on phones */
 .bintree-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .bintree-box { display: grid; gap: 6px; font: 13px var(--sans); color: var(--muted); }
-.bintree-box textarea { width: 100%; box-sizing: border-box; resize: vertical; word-break: break-all; }
+.bintree-box textarea { width: 100%; box-sizing: border-box; resize: vertical; overflow-wrap: anywhere; }
+/* bits are one long 0/1 run with no spaces, so they have to split mid-string; words in the text box wrap whole */
+#bintree-bits { word-break: break-all; }
 .bintree-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 12px var(--mono); }
 /* the tree: breaks out of the 720px column up to 1240px wide (KNOB), draws at full size and scrolls sideways
    when the window is narrower than that */
