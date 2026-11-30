@@ -35,7 +35,7 @@ export default function SiteShell() {
   const mainRef = useRef(null)
   const isInitialRender = useRef(true)
   const clicks = useRef({ count: 0, timer: 0 })
-  const { eggs, findEgg, pop, pulse, setPanelOpen } = useFx()
+  const { eggs, findEgg, pop, pulse, setPanelOpen, sound } = useFx()
 
   useEffect(() => {
     const title = getPageTitle(pathname)
@@ -66,6 +66,7 @@ export default function SiteShell() {
       findEgg('logo')
       pop('ok ok ok', { x: 50, y: 40 })
       pulse('fx-spin', 1000)
+      sound('bruh', { quiet: true })
     }
   }
 

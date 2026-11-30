@@ -5,10 +5,12 @@ import { Link } from 'react-router-dom'
 import { useFx } from '../fx/FxProvider.jsx'
 
 export default function NotFoundPage() {
-  const { findEgg } = useFx()
+  const { findEgg, sound } = useFx()
   useEffect(() => {
     findEgg('lost')
-  }, [findEgg])
+    // sad violin (sfx.js). silent on a cold load: browsers only allow sound after a click or key
+    sound('violin')
+  }, [findEgg, sound])
 
   return (
     <section className="page">

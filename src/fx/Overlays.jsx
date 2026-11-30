@@ -3,6 +3,7 @@
 // state comes from FxProvider.jsx. Styles in site.css under /* ---- fx ---- */.
 import { useEffect, useRef, useState } from 'react'
 import { EGGS, prefersReducedMotion, useFx } from './FxProvider.jsx'
+import Soundboard from './Soundboard.jsx'
 import Terminal from './Terminal.jsx'
 
 // KNOB: rows in the ? controls panel, [key, description] — text only; the real keys live in FxProvider.jsx
@@ -14,6 +15,7 @@ const SHORTCUTS = [
   ['T', 'Cursor trail'],
   ['G', 'Blueprint grid'],
   ['X', 'Shockwave'],
+  ['M', 'Mute the sounds'],
   ['Click', 'Ripple the field'],
   ['Any key', 'See what happens'],
 ]
@@ -235,6 +237,7 @@ export default function Overlays() {
       <Rain />
       <ShortcutPanel />
       <Terminal />
+      <Soundboard />
       <Screensaver />
       <AwayTitle />
     </>

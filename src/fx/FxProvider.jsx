@@ -3,6 +3,7 @@
 // reads it with useFx(). Overlays.jsx draws what this state describes.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { SFX, SOUND_WORDS, matchSoundWord, playSfx, preloadSfx, toggleMuted } from './sfx.js'
 
 // KNOB: easter eggs — id: text shown once found. add an entry here to add a secret; the footer counter,
 // ? panel, terminal `eggs` and the receipt pick it up. something still has to call findEgg('id')
@@ -18,6 +19,8 @@ export const EGGS = {
   print: 'Tried to print the page',
   sixseven: 'Typed 67',
   tree: 'Found the tree',
+  noise: 'Made a noise',
+  soundboard: 'Found the soundboard',
 }
 
 // KNOB: localStorage key for found eggs — renaming it resets everyone's progress
@@ -26,7 +29,8 @@ const EGG_KEY = 'eo-eggs'
 const KONAMI = ['arrowup', 'arrowup', 'arrowdown', 'arrowdown', 'arrowleft', 'arrowright', 'arrowleft', 'arrowright', 'b', 'a']
 // KNOB: typed secret words (lowercase letters only, 12 or shorter). what each one does is in onKey below;
 // while the last letters typed are the start of one, single-key shortcuts pause so the word can finish
-const WORDS = ['evan', 'neo', 'hello', 'binarytree']
+// the sound words (sfx.js SFX[*].words) and 'sounds' (opens the soundboard) count too
+const WORDS = ['evan', 'neo', 'hello', 'binarytree', 'sounds', ...SOUND_WORDS.map(([word]) => word)]
 const midWord = (typed) => WORDS.some((word) => {
   for (let n = Math.min(typed.length, word.length - 1); n >= 2; n -= 1) if (word.startsWith(typed.slice(-n))) return true
   return false
@@ -62,6 +66,7 @@ export function FxProvider({ children }) {
   const [rain, setRain] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
   const [terminalOpen, setTerminalOpen] = useState(false)
+  const [soundboardOpen, setSoundboardOpen] = useState(false)
   const [keysEnabled, setKeysEnabled] = useState(true)
   const [eggs, setEggs] = useState(readEggs)
   const [pops, setPops] = useState([])
@@ -118,6 +123,7 @@ export function FxProvider({ children }) {
     findEgg('konami')
     pop('god mode', { x: 50, y: 50 })
     if (!prefersReducedMotion()) pulse('fx-barrel-roll', 1400)
+    playSfx('yippee')
     for (let i = 0; i < 6; i += 1) {
       window.setTimeout(() => blast(Math.random() * window.innerWidth, Math.random() * window.innerHeight, 1.6), i * 140)
     }
@@ -134,10 +140,46 @@ export function FxProvider({ children }) {
     trail: () => setTrail((value) => !value),
     grid: () => setGrid((value) => !value),
     rain: startRain,
-    // KNOB: X-key shockwave strength (2.2; a normal click ripple is 1)
-    blast: () => blast(undefined, undefined, 2.2),
+    // KNOB: X-key shockwave strength (2.2; a normal click ripple is 1). it comes with the vine boom
+    blast: () => {
+      blast(undefined, undefined, 2.2)
+      playSfx('boom')
+    },
     godMode,
   }), [godMode, startRain])
+
+  // play a meme sound (sfx.js): popup + a shake for the loud ones + the 'noise' egg the first time
+  const sound = useCallback((id, options = {}) => {
+    const sfx = SFX[id]
+    if (!sfx) return false
+    if (!playSfx(id)) return false
+    findEgg('noise')
+    pop(sfx.pop, { x: 50, y: 45 })
+    if (sfx.shake && !options.quiet && !prefersReducedMotion()) pulse('fx-wobble', 600)
+    return true
+  }, [findEgg, pop, pulse])
+
+  // M key / `mute` command: flip the mute switch and say so
+  const mute = useCallback(() => {
+    const muted = toggleMuted()
+    pop(muted ? 'muted' : 'sound on', { x: 50, y: 45 })
+    return muted
+  }, [pop])
+
+  // warm the sound files once the visitor has done anything (browsers won't fetch/play before that)
+  useEffect(() => {
+    const warm = () => {
+      preloadSfx()
+      window.removeEventListener('pointerdown', warm)
+      window.removeEventListener('keydown', warm)
+    }
+    window.addEventListener('pointerdown', warm, { passive: true })
+    window.addEventListener('keydown', warm)
+    return () => {
+      window.removeEventListener('pointerdown', warm)
+      window.removeEventListener('keydown', warm)
+    }
+  }, [])
 
   // layout effect so children (DotField) read the new --fg in their effects
   useLayoutEffect(() => {
@@ -154,6 +196,7 @@ export function FxProvider({ children }) {
 
       if (key === 'escape') {
         setPanelOpen(false)
+        setSoundboardOpen(false)
         return
       }
 
@@ -198,6 +241,21 @@ export function FxProvider({ children }) {
           navigate('/binarytree')
           return
         }
+        // the soundboard (Soundboard.jsx): every meme sound as a button
+        if (buffer.current.endsWith('sounds')) {
+          buffer.current = ''
+          findEgg('soundboard')
+          setPanelOpen(false)
+          setSoundboardOpen(true)
+          return
+        }
+        // meme sounds (sfx.js): type fahh, grenade, horse, boom… the word is used up so it can't re-fire
+        const sfxId = matchSoundWord(buffer.current)
+        if (sfxId) {
+          buffer.current = ''
+          sound(sfxId)
+          return
+        }
         // part way through a secret word: just pop the letter, so typing "binarytree" doesn't invert on the i
         if (midWord(buffer.current)) {
           pop(event.key.toUpperCase())
@@ -229,6 +287,9 @@ export function FxProvider({ children }) {
           actions.blast()
           pop('boom', { x: 50, y: 50 })
           return
+        case 'm':
+          mute()
+          return
         default:
           break
       }
@@ -246,7 +307,7 @@ export function FxProvider({ children }) {
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [actions, findEgg, godMode, grid, keysEnabled, navigate, pop, startRain, terminalOpen, toast, trail])
+  }, [actions, findEgg, godMode, grid, keysEnabled, mute, navigate, pop, sound, startRain, terminalOpen, toast, trail])
 
   const value = useMemo(() => ({
     actions,
@@ -255,6 +316,7 @@ export function FxProvider({ children }) {
     grid,
     inverted,
     keysEnabled,
+    mute,
     panelOpen,
     pop,
     pops,
@@ -262,12 +324,15 @@ export function FxProvider({ children }) {
     rain,
     setKeysEnabled,
     setPanelOpen,
+    setSoundboardOpen,
     setTerminalOpen,
+    sound,
+    soundboardOpen,
     terminalOpen,
     toast,
     toasts,
     trail,
-  }), [actions, eggs, findEgg, grid, inverted, keysEnabled, panelOpen, pop, pops, pulse, rain, terminalOpen, toast, toasts, trail])
+  }), [actions, eggs, findEgg, grid, inverted, keysEnabled, mute, panelOpen, pop, pops, pulse, rain, sound, soundboardOpen, terminalOpen, toast, toasts, trail])
 
   return <FxContext.Provider value={value}>{children}</FxContext.Provider>
 }

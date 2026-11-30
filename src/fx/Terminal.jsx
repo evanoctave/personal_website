@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { projects } from '../data/projects.js'
 import { EGGS, useFx } from './FxProvider.jsx'
+import { SFX, isMuted } from './sfx.js'
 import { RESUME } from '../data/contact.js'
 import { printReceipt } from './Receipt.jsx'
 import TouchKeyboard from './TouchKeyboard.jsx'
@@ -31,7 +32,7 @@ const isTouch = () => typeof window !== 'undefined' && Boolean(window.matchMedia
 
 export default function Terminal({ inline = false }) {
   const navigate = useNavigate()
-  const { actions, eggs, findEgg, pop, pulse, setTerminalOpen, terminalOpen } = useFx()
+  const { actions, eggs, findEgg, mute, pop, pulse, setSoundboardOpen, setTerminalOpen, sound, terminalOpen } = useFx()
   const [lines, setLines] = useState(inline ? INLINE_GREETING : GREETING)
   const fieldId = useId()
   const [value, setValue] = useState('')
@@ -118,6 +119,9 @@ export default function Terminal({ inline = false }) {
           'date            local time',
           'invert | trail | grid | rain | blast',
           'eggs            easter egg progress',
+          'sounds          the soundboard',
+          'play <name>     play a sound (play ls)',
+          'mute            sounds on/off',
           'echo <text>     say something',
           'clear | exit',
           '…and a few commands I won’t list.',
@@ -171,12 +175,34 @@ export default function Terminal({ inline = false }) {
         return [`${command}: toggled`]
       case 'eggs':
         return [`${eggs.size}/${Object.keys(EGGS).length} found. keep poking around.`]
+      case 'sounds':
+      case 'soundboard':
+        findEgg('soundboard')
+        setSoundboardOpen(true)
+        close()
+        return []
+      case 'play': {
+        // KNOB: `play` with no name or `play ls` lists the sounds; `play <name>` plays one (sfx.js)
+        const names = Object.keys(SFX)
+        if (!arg || arg === 'ls' || arg === 'list') return [names.join('  ')]
+        const name = arg.toLowerCase()
+        const id = SFX[name] ? name : names.find((key) => SFX[key].words.includes(name))
+        if (!id) return [`no sound called ${arg}. try \`play ls\``]
+        if (isMuted()) return ['muted. `mute` to turn sounds back on.']
+        sound(id)
+        return [`▶ ${SFX[id].label}`]
+      }
+      case 'mute':
+      case 'unmute':
+        return [mute() ? 'sounds off.' : 'sounds on.']
       case 'sudo':
         findEgg('sudo')
         actions.invert()
+        sound('sigma', { quiet: true })
         return ['[sudo] password for guest: ********', 'access granted. please use your powers responsibly.', '(the admin panel is at /admin, obviously)']
       case 'rm':
         pulse('fx-wobble', 100)
+        sound('xperror', { quiet: true })
         return ['lol nice try bud, not today.']
       case 'konami':
         return ['up, up, down, down, left, right, left, right, B, A...but not in here.']

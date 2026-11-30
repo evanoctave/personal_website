@@ -22,8 +22,15 @@ describe('site', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
+
+  // the meme sounds (src/fx/sfx.js) go through <audio>.play(); the home page's intro <video> uses it too, so only count audio
+  const spyAudio = () => {
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
+    return () => play.mock.instances.filter((el) => el.tagName === 'AUDIO').map((el) => new URL(el.src).pathname)
+  }
 
   it('sends the bare domain to /home and keeps the old gate at /hello', () => {
     renderAt('/')
@@ -222,6 +229,48 @@ describe('site', () => {
     expect(document.querySelector('.six7')).toHaveAttribute('aria-hidden', 'false')
     expect(document.querySelector('.six7 video')).toHaveAttribute('src', '/clips/67.mp4')
     expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('sixseven')
+  })
+
+  it('plays a meme sound when its word is typed, opens the soundboard, and M mutes', async () => {
+    const played = spyAudio()
+    renderAt('/home')
+    for (const key of 'grenade') fireEvent.keyDown(window, { key })
+    expect(played()).toEqual(['/sfx/grenade.mp3'])
+    expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('noise')
+    // the word is used up: one more letter must not fire it again
+    fireEvent.keyDown(window, { key: 'e' })
+    expect(played()).toHaveLength(1)
+
+    for (const key of 'sounds') fireEvent.keyDown(window, { key })
+    const board = screen.getByRole('dialog', { name: 'Soundboard' })
+    expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('soundboard')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /vine boom/ }))
+    expect(played()).toEqual(['/sfx/grenade.mp3', '/sfx/boom.mp3'])
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(board).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'm' })
+    expect(window.localStorage.getItem('eo-sfx-muted')).toBe('1')
+    for (const key of 'fahh') fireEvent.keyDown(window, { key })
+    expect(played()).toHaveLength(2)
+  })
+
+  it('plays sounds from the terminal', async () => {
+    const played = spyAudio()
+    const user = userEvent.setup()
+    renderAt('/home')
+    fireEvent.keyDown(window, { key: '/' })
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'play horse{Enter}')
+    expect(screen.getByText('▶ horse')).toBeInTheDocument()
+    expect(played()).toEqual(['/sfx/horse.mp3'])
+    await user.type(input, 'play nothing{Enter}')
+    expect(screen.getByText(/no sound called nothing/)).toBeInTheDocument()
+    await user.type(input, 'mute{Enter}')
+    expect(screen.getByText('sounds off.')).toBeInTheDocument()
+    await user.type(input, 'play horse{Enter}')
+    expect(played()).toHaveLength(1)
   })
 
   it('gives touch screens the site keyboard instead of the native one', () => {

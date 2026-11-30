@@ -1563,6 +1563,28 @@ main { min-height: 60vh; padding-bottom: 60px; }
 .friendring button { text-decoration: underline dotted; text-underline-offset: 3px; }
 .friendring :is(a, button):hover { color: var(--fg); text-decoration: underline; }
 
+/* soundboard (Soundboard.jsx): grid of meme-sound buttons in a .fx-panel */
+.fx-soundboard { width: min(560px, 100%); }
+.fx-soundboard-hint { margin: 0 0 14px; color: var(--muted); font: 13px var(--mono); }
+/* KNOB: button size — the grid fits as many 110px+ buttons per row as the panel allows */
+.fx-soundboard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.fx-panel .fx-soundboard-key {
+  display: grid;
+  gap: 2px;
+  padding: 10px 8px;
+  border-radius: 4px;
+  color: var(--fg);
+  font: 600 13px var(--sans);
+  text-align: left;
+  transition: transform .12s, background .12s;
+}
+.fx-panel .fx-soundboard-key small { color: var(--muted); font: 11px var(--mono); }
+.fx-panel .fx-soundboard-key:hover:not(:disabled) { background: var(--line); }
+.fx-panel .fx-soundboard-key:active:not(:disabled), .fx-panel .fx-soundboard-key.is-hot { transform: scale(.96); }
+.fx-panel .fx-soundboard-key:disabled { opacity: .45; cursor: not-allowed; }
+.fx-panel .fx-soundboard-key.is-hot { background: var(--fg); color: var(--bg); }
+.fx-panel .fx-soundboard-key.is-hot small { color: var(--bg); }
+
 /* 67 (SixSeven.jsx): the clip pops up in the middle of the screen */
 /* no animation: the clip appears the moment it starts playing and vanishes the moment it ends. the player
    stays mounted and preloaded (hidden) so a 67 starts it instantly */
