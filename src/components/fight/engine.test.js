@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ARENA_R, MAX_GUARD, MAX_HP, MOUNT, MOVES, REACTIONS, animOf, createWorld, startRound, step } from './engine.js'
+import { ARENA_R, MAX_GUARD, MAX_HP, MOUNT, MOVES, REACTIONS, animOf, canGrab, createWorld, startRound, step } from './engine.js'
 
 const idle = { mx: 0, mz: 0, light: false, heavy: false, block: false, dodge: false }
 const run = (world, inputs, seconds) => {
@@ -125,7 +125,7 @@ describe('fight engine', () => {
     expect(hits(events)[0]).toMatchObject({ move: 'kick', blocked: true })
     expect(world.fighters[1].hp).toBe(MAX_HP)
     expect(world.fighters[1].guard).toBeCloseTo(MAX_GUARD - MOVES.kick.guard, 5)
-    run(world, guard, 0.5) // let the string forget the kick, or L would be the throw
+    run(world, guard, 0.8) // let the string forget the kick, or L would be the throw
     world.fighters[1].guard = 5
     const more = [...step(world, [{ ...idle, light: true }, { ...idle, block: true }], 1 / 60), ...run(world, guard, 0.2)]
     expect(more.find((e) => e.type === 'guardBreak')).toEqual({ type: 'guardBreak', who: 1 })
@@ -214,7 +214,7 @@ describe('throw and mount (2026-11-30 addendum)', () => {
     const guard = [idle, { ...idle, block: true }]
     run(guarded, guard, 0.2)
     const more = [...step(guarded, [{ ...idle, heavy: true }, guard[1]], 1 / 60), ...run(guarded, guard, 0.4)]
-    more.push(...step(guarded, [{ ...idle, light: true }, guard[1]], 1 / 60), ...run(guarded, guard, 0.3))
+    more.push(...step(guarded, [{ ...idle, light: true }, guard[1]], 1 / 60), ...run(guarded, guard, 0.5))
     expect(hits(more).map((e) => e.move)).toEqual(['kick', 'throw'])
     expect(hits(more)[1].blocked).toBe(false)
     expect(guarded.fighters[1].hp).toBe(MAX_HP - MOVES.throw.damage)
@@ -285,7 +285,10 @@ describe('throw and mount (2026-11-30 addendum)', () => {
     events.push(...press(world, 0, { heavy: true }))
     expect(events.find((e) => e.type === 'grab')).toEqual({ type: 'grab', by: 0 })
     expect(animOf(world.fighters[0]).anim).toBe('grab')
-    expect(animOf(world.fighters[1]).anim).toBe('pinned')
+    expect(animOf(world.fighters[1]).anim).toBe('pinned') // tripped from standing
+    const scooped = floored()
+    press(scooped, 0, { heavy: true })
+    expect(animOf(scooped.fighters[1]).anim).toBe('pinned_flat') // scooped off the floor
     run(world, [idle, idle], 0.4)
     expect(animOf(world.fighters[0]).anim).toBe('mount')
     press(world, 0, { light: true })
@@ -293,5 +296,29 @@ describe('throw and mount (2026-11-30 addendum)', () => {
     run(world, [idle, idle], 0.4)
     press(world, 0, { light: true })
     expect(animOf(world.fighters[0]).anim).toBe('pound_r')
+  })
+
+  it('tells the page when a grab is on, flags floor-landings as flat, and flinches the one who got hit', () => {
+    const world = floored()
+    const [a, b] = world.fighters
+    expect(b.flat).toBe(false) // a roundhouse knockdown falls from standing
+    expect(canGrab(a, b)).toBe(true)
+    expect(canGrab(b, a)).toBe(false)
+    press(world, 0, { heavy: true })
+    run(world, [idle, idle], 0.4)
+    press(world, 0, { light: true })
+    run(world, [idle, idle], 0.15)
+    expect(b.hitFlash).toBeGreaterThan(0)
+    run(world, [idle, idle], 2.2)
+    expect(b.state).toBe('down')
+    expect(b.flat).toBe(true) // left on the floor by the mount: no standing fall
+    expect(animOf(b).anim).toBe('down_flat')
+    const thrown = closeUp(1.2)
+    press(thrown, 0, { heavy: true })
+    run(thrown, [idle, idle], 0.4)
+    press(thrown, 0, { light: true })
+    run(thrown, [idle, idle], 1.4)
+    expect(thrown.fighters[1].state).toBe('down')
+    expect(thrown.fighters[1].flat).toBe(true)
   })
 })

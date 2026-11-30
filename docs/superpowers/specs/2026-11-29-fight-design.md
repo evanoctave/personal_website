@@ -21,15 +21,17 @@ sniper shot plays, plus the horse whinny. Two players on one keyboard, or one pl
 | action | P1 | P2 |
 |---|---|---|
 | move (camera-relative, 8-way) | W A S D | ↑ ← ↓ → |
-| light | Q | U |
-| heavy | E | I |
-| block (hold) | R | O |
-| dodge | F | P |
+| light | J | , |
+| heavy | K | . |
+| block (hold) | L | / |
+| dodge | space | right shift |
 | start / rematch | Enter | Enter |
+
+(Changed 2026-11-30: was Q E R F / U I O P, which was cramped. Keys are matched by `event.code`.)
 
 Strings: `L` jab · `L L` cross · `L L L` hook (knockback) · `L L H` uppercut (launch → knockdown) ·
 `H` kick · `H H` roundhouse (knockdown) · `L H` sweep (low knockdown). The next press is buffered
-during a swing and fires at the move's cancel point; a string forgets itself after 0.35 s of nothing.
+during a swing and fires at the move's cancel point; a string forgets itself after 0.6 s of nothing.
 
 Mode buttons on the page: **2 players** / **vs CPU**. In CPU mode P2 is driven by `ai.js`: closes in
 with some circling, throws strings on a cooldown, blocks or dodges some swings it sees, backs off after
@@ -160,3 +162,20 @@ a little music under each; accepted. All in `SFX` so the soundboard has them (so
 | `comboEnd` | nothing |
 
 Guns, bombs and the horse are out of /fight (still on the soundboard).
+
+## Addendum 2026-11-30 (later): poses from the clip, readability, keys
+
+- **Keys** J K L space (P1) and , . / right shift (P2), see the table above. Chains forget after 0.6 s
+  (was 0.35) and every attack lunges further (0.35–0.5 m) so strings connect instead of whiffing.
+- **Poses** remodelled on the clip: Wei's low open-hand stance is the idle; every attack has a
+  follow-through frame after contact; the throw is a two-hand collar grab, head pulled down, whipped
+  across the body with the lead arm carried high, the thrown body folding then spinning legs-up; the
+  grab drops low, scoops, heaves them up and over (`pinned` / `pinned_flat` clips run over seconds:
+  legs in the air at 0.16 s, flat at 0.34 s), then drops onto the chest; pounds cock over the shoulder
+  and drive down; a standing knockdown stumbles, goes over backwards and bounces (`down`), while a body
+  already on the floor stays there (`down_flat`, `flat: true` on the fighter).
+- **Readability**: a hit sets `hitFlash` (0.3 s) and `hitSide` on the one hit; the renderer snaps the
+  head that way, flies a pinned body's arms up, and lights the body's material up (emissive). Under each
+  name the HUD reads the state (stunned / GUARD BROKEN / down / pinned / on top …). When a grab is on
+  for a human player the centre pulses `K · MOUNT` (the clip's square-button prompt); `canGrab` is
+  exported for it. Mount camera sits higher (1.9 m) looking down at the pinned body.

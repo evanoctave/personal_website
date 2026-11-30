@@ -1593,7 +1593,12 @@ main { min-height: 60vh; padding-bottom: 60px; }
 .fight-side--1 .fight-hp span, .fight-side--1 .fight-guard span { transform-origin: right; }
 .fight-guard span { background: var(--muted); }
 .fight-side small { font: 11px var(--mono); color: var(--muted); }
+.fight-status { min-height: 1.3em; font: 700 12px var(--mono); font-style: normal; color: var(--fg); letter-spacing: .04em; }
 .fight-combo { min-height: 1.4em; font: 700 20px var(--sans); color: var(--fg); }
+/* the mount prompt: pulses mid-screen when a grab is on */
+.fight-prompt { position: absolute; left: 0; right: 0; top: 14%; text-align: center; font: 700 16px var(--mono); color: var(--fg); letter-spacing: .08em; animation: fight-prompt .7s ease-in-out infinite alternate; }
+.fight-prompt:empty { animation: none; }
+@keyframes fight-prompt { from { opacity: .55; transform: scale(1); } to { opacity: 1; transform: scale(1.08); } }
 .fight-center { position: absolute; left: 0; right: 0; bottom: 9%; display: grid; justify-items: center; gap: 6px; text-align: center; }
 .fight-center em { font: italic 34px var(--serif); color: var(--fg); }
 .fight-center small { font: 12px var(--mono); color: var(--muted); white-space: pre; }

@@ -7,16 +7,17 @@
 // design: docs/superpowers/specs/2026-11-29-fight-design.md
 import { useEffect, useRef, useState } from 'react'
 import { cpuInput } from '../components/fight/ai.js'
-import { MAX_GUARD, MAX_HP, createWorld, startRound, step } from '../components/fight/engine.js'
+import { MAX_GUARD, MAX_HP, canGrab, createWorld, startRound, step } from '../components/fight/engine.js'
 import { useFx } from '../fx/FxProvider.jsx'
 import { playSfx } from '../fx/sfx.js'
 
-// KNOB: the keys (event.key, lowercase). P1 left hand, P2 right hand on arrows + left hand on U I O P
+// KNOB: the keys (event.code, so layouts don't matter). P1: left hand moves on W A S D, right hand hits on
+// J K L and dodges on space. P2 (two players): arrows to move, , . / to hit, right shift to dodge
 export const KEYS = [
-  { up: 'w', down: 's', left: 'a', right: 'd', light: 'q', heavy: 'e', block: 'r', dodge: 'f' },
-  { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright', light: 'u', heavy: 'i', block: 'o', dodge: 'p' },
+  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', light: 'KeyJ', heavy: 'KeyK', block: 'KeyL', dodge: 'Space' },
+  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', light: 'Comma', heavy: 'Period', block: 'Slash', dodge: 'ShiftRight' },
 ]
-const START_KEY = 'enter'
+const START_KEY = 'Enter'
 const CLAIMED = new Set([START_KEY, ...KEYS.flatMap((map) => Object.values(map))])
 
 // KNOB: the sounds — all cut from the Sleeping Dogs clip (ids in src/fx/sfx.js). a standing hit picks one
@@ -29,6 +30,10 @@ const THROW_SOUND = 'throw'
 const SLAM = 'slam'
 // KNOB: the names over the bars
 const NAMES = { pvp: ['P1', 'P2'], cpu: ['YOU', 'CPU'] }
+// KNOB: what each state reads as under the name (nothing for the ordinary ones)
+const STATUS = { hit: 'stunned', stagger: 'GUARD BROKEN', down: 'down', getup: 'getting up', pinned: 'pinned', grab: 'grab', mount: 'on top', pound: 'on top', dodge: 'dodge', block: 'blocking', ko: 'K.O.' }
+// KNOB: the prompt when a grab is on (the square button in the clip)
+const GRAB_PROMPT = ['K · MOUNT', '. · MOUNT']
 // KNOB: what the move is called in the hit flash
 const MOVE_TEXT = { jab: 'jab', cross: 'cross', hook: 'HOOK', uppercut: 'UPPERCUT', kick: 'kick', roundhouse: 'ROUNDHOUSE', sweep: 'sweep', throw: 'THROW', pound: 'pound' }
 
@@ -65,7 +70,7 @@ export default function FightPage() {
     const onDown = (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (event.target?.closest?.('input, textarea, select')) return
-      const key = event.key.toLowerCase()
+      const key = event.code
       if (!CLAIMED.has(key)) return
       event.fxClaimed = true
       event.preventDefault()
@@ -85,7 +90,7 @@ export default function FightPage() {
       })
     }
     const onUp = (event) => {
-      const key = event.key.toLowerCase()
+      const key = event.code
       if (CLAIMED.has(key)) event.fxClaimed = true
       held.current.delete(key)
     }
@@ -182,7 +187,14 @@ export default function FightPage() {
           if (h[`hp${i}`]) h[`hp${i}`].style.transform = `scaleX(${f.hp / MAX_HP})`
           if (h[`guard${i}`]) h[`guard${i}`].style.transform = `scaleX(${f.guard / MAX_GUARD})`
           if (h[`combo${i}`]) h[`combo${i}`].textContent = f.combo.hits >= 2 ? `${f.combo.hits} HIT` : ''
+          if (h[`status${i}`]) h[`status${i}`].textContent = world.phase === 'fight' ? STATUS[f.state] ?? '' : ''
         })
+        // the mount prompt for whichever human can grab right now
+        if (hud.current.prompt) {
+          const [a, b] = world.fighters
+          const who = world.phase !== 'fight' ? -1 : canGrab(a, b) ? 0 : modeRef.current === 'pvp' && canGrab(b, a) ? 1 : -1
+          hud.current.prompt.textContent = who < 0 ? '' : GRAB_PROMPT[who]
+        }
         sceneApi.render(world, dt)
         frame = window.requestAnimationFrame(loop)
       }
@@ -219,9 +231,10 @@ export default function FightPage() {
       {/* KNOB: page heading + intro line */}
       <h1>1v1</h1>
       <p className="fight-intro">
-        One keyboard, two fighters. Light and heavy chain into strings; dodge has i-frames; a guard
-        can break. Kick into a throw; heavy on a floored or staggered body climbs on top and lights
-        pound. The thuds, smacks and slams are from a Sleeping Dogs clip. <kbd>M</kbd> mutes.
+        One keyboard, two fighters. <kbd>J</kbd> and <kbd>K</kbd> chain into strings; space dodges
+        through swings; a held <kbd>L</kbd> blocks until the guard breaks. Kick into a throw; when it
+        says MOUNT, <kbd>K</kbd> climbs on and <kbd>J</kbd> pounds. The moves and the thuds are
+        modelled on a Sleeping Dogs clip. <kbd>M</kbd> mutes.
       </p>
       <div className="fight-bar">
         <div className="fight-modes" role="group" aria-label="Mode">
@@ -241,6 +254,7 @@ export default function FightPage() {
                 <div className="fight-hp"><span ref={ref(`hp${i}`)} /></div>
                 <div className="fight-guard"><span ref={ref(`guard${i}`)} /></div>
                 <small>{names[i]}</small>
+                <em className="fight-status" ref={ref(`status${i}`)} />
                 <strong className="fight-combo" ref={ref(`combo${i}`)} />
               </div>
             ))}
@@ -254,20 +268,22 @@ export default function FightPage() {
                 ) : (
                   <>
                     <em>press enter</em>
-                    <small>{mode === 'cpu' ? 'W A S D move · Q light · E heavy · R block · F dodge' : 'P1: W A S D + Q E R F   ·   P2: arrows + U I O P'}</small>
+                    <small>{mode === 'cpu' ? 'W A S D move · J light · K heavy · L block · space dodge' : 'P1: W A S D + J K L space   ·   P2: arrows + , . / right shift'}</small>
                   </>
                 )}
               </div>
             )}
             {flash && <span className={`fight-flash fight-flash--${flash.by}`} key={flash.id}>{flash.text}</span>}
+            <strong className="fight-prompt" ref={ref('prompt')} />
           </div>
         )}
       </div>
       <dl className="fight-keys">
-        <div><dt>{names[0]}</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd> light · <kbd>E</kbd> heavy · <kbd>R</kbd> block · <kbd>F</kbd> dodge</dd></div>
-        {mode === 'pvp' && <div><dt>{names[1]}</dt><dd><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move · <kbd>U</kbd> light · <kbd>I</kbd> heavy · <kbd>O</kbd> block · <kbd>P</kbd> dodge</dd></div>}
-        <div><dt>strings</dt><dd>L L L hook · L L H uppercut (launch) · H H roundhouse (knockdown) · L H sweep (low) · H L throw (flies, beats a block) · press the next one during the swing</dd></div>
-        <div><dt>finisher</dt><dd>heavy on a floored or staggered body = the mount · mash light to pound (6 max) · it ends on its own</dd></div>
+        <div><dt>{names[0]}</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>J</kbd> light · <kbd>K</kbd> heavy · <kbd>L</kbd> block (hold) · <kbd>space</kbd> dodge</dd></div>
+        {mode === 'pvp' && <div><dt>{names[1]}</dt><dd><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move · <kbd>,</kbd> light · <kbd>.</kbd> heavy · <kbd>/</kbd> block (hold) · <kbd>⇧ right</kbd> dodge</dd></div>}
+        <div><dt>strings</dt><dd>J J J hook · J J K uppercut (launch) · K K roundhouse (knockdown) · J K sweep (low) · K J throw (flies, beats a block) · the next press can come any time during the swing or just after</dd></div>
+        <div><dt>finisher</dt><dd>when it says MOUNT, <kbd>K</kbd> climbs on · mash <kbd>J</kbd> to pound (6 max) · it ends on its own</dd></div>
+        <div><dt>reading it</dt><dd>under each name: stunned, GUARD BROKEN, down, pinned · a body flashes when it's hit · the thin bar is guard; block eats it, empty means wide open</dd></div>
         <div><dt>both</dt><dd><kbd>Enter</kbd> start / rematch · dodge through a swing to slip it · block eats the thin bar; empty it and you're open</dd></div>
       </dl>
       <p className="fight-touch">Keyboard only. Sorry, phone.</p>

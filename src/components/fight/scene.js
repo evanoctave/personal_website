@@ -13,7 +13,7 @@ import { ARENA_R, animOf } from './engine.js'
 const FOV = 40
 const CAM = { base: 3.4, perGap: 0.95, min: 3.8, max: 8.5, height: 1.45, rise: 0.16, follow: 4.5 }
 // KNOB: the camera in the mount — how far out, how high, where on the pinned body it looks (m)
-const CAM_MOUNT = { dist: 2.6, height: 0.9, lookY: 0.4 }
+const CAM_MOUNT = { dist: 2.3, height: 1.9, lookY: 0.3 }
 // KNOB: how fast joints ease toward the pose they want (1/s). higher = snappier, lower = floatier
 const JOINT_RATE = 26
 // KNOB: figure proportions (m)
@@ -45,64 +45,68 @@ const REST = {
 }
 const P = (over) => ({ ...REST, ...over })
 
-// KNOB: the stance everything comes back to (boxing guard, left foot forward)
+// KNOB: the stance everything comes back to. modelled on Wei Shen's: low, knees bent, open hands out
+// front at chest height, left foot forward
 const IDLE = P({
-  y: -0.03, lean: 0.06, twist: 0.35, chestTwist: 0.1,
-  lSwing: 0.9, lOut: 0.15, lElbow: 2.1, rSwing: 0.6, rOut: 0.2, rElbow: 2.4,
-  lLegSwing: 0.32, lKnee: 0.35, rLegSwing: -0.22, rKnee: 0.3,
+  y: -0.12, lean: 0.22, twist: 0.4, chestTwist: 0.1, headNod: 0.08,
+  lSwing: 1.1, lOut: 0.25, lElbow: 1.7, rSwing: 0.8, rOut: 0.25, rElbow: 2.0,
+  lLegSwing: 0.45, lLegOut: 0.12, lKnee: 0.6, rLegSwing: -0.3, rLegOut: 0.12, rKnee: 0.5,
 })
-const BLOCK = P({ ...IDLE, y: -0.07, lean: 0.14, lSwing: 1.35, lOut: 0.05, lElbow: 2.5, rSwing: 1.2, rOut: 0.1, rElbow: 2.6, headNod: 0.2 })
+const BLOCK = P({ ...IDLE, y: -0.16, lean: 0.3, lSwing: 1.4, lOut: 0.05, lElbow: 2.5, rSwing: 1.25, rOut: 0.1, rElbow: 2.6, headNod: 0.3 })
 const CROUCH = P({ ...IDLE, y: -0.42, lean: 0.9, lKnee: 1.7, rKnee: 1.7, lLegSwing: 0.9, rLegSwing: 0.6, lSwing: 0.4, rSwing: 0.4, lElbow: 2.6, rElbow: 2.6, headNod: 0.4 })
 const LYING = P({ y: -0.78, lying: 1, lSwing: 0.4, rSwing: 0.4, lOut: 0.5, rOut: 0.5, lElbow: 0.4, rElbow: 0.4, lLegSwing: 0.15, rLegSwing: 0.1, lKnee: 0.3, rKnee: 0.2, headNod: -0.3 })
-// KNOB: on the back with the arms up (pinned), and kneeling over someone (the mount)
+// KNOB: on the back with the arms up guarding the face (pinned), and kneeling astride someone (the mount)
 const PINNED = P({ ...LYING, lSwing: 1.3, rSwing: 1.1, lOut: 0.3, rOut: 0.35, lElbow: 1.5, rElbow: 1.7, lKnee: 0.8, rKnee: 0.5, lLegSwing: 0.4, rLegSwing: 0.2, headNod: -0.1 })
 const MOUNT = P({ y: -0.44, lean: 0.45, lLegSwing: 0.1, rLegSwing: 0.1, lLegOut: 0.6, rLegOut: 0.6, lKnee: 1.6, rKnee: 1.6, lSwing: 0.9, rSwing: 0.9, lElbow: 1.9, rElbow: 1.9, headNod: 0.45 })
+// a stumble: the frame before a standing fall
+const STUMBLE = P({ ...IDLE, lean: -0.55, chestLean: -0.3, headNod: -0.5, y: -0.18, lSwing: 0.2, rSwing: 0.0, lOut: 0.9, rOut: 0.9, lElbow: 0.7, rElbow: 0.7, lLegSwing: 0.9, rLegSwing: -0.3, lKnee: 0.5, rKnee: 0.9 })
 
 // KNOB: the moves' key poses. each attack is a list of [at, pose] with `at` in 0–1 of the move; W/A mark
-// the end of the windup and of the active window (filled in from the engine's phases)
+// the end of the windup and of the active window (filled in from the engine's phases). the frame after
+// A is the follow-through: the swing carries past the target before the stance comes back
 const W = 'windup'
 const A = 'active'
 const ATTACKS = {
   jab: [
     [0, IDLE],
-    [W, P({ ...IDLE, twist: 0.55, chestTwist: 0.25, lSwing: 0.7, lElbow: 2.3, lean: 0.02 })],
-    [A, P({ ...IDLE, twist: -0.25, chestTwist: -0.45, lean: 0.2, lSwing: 1.6, lOut: 0.02, lElbow: 0.05, rSwing: 0.7, rElbow: 2.5, headNod: 0.1 })],
+    [W, P({ ...IDLE, twist: 0.6, chestTwist: 0.3, lSwing: 0.8, lElbow: 2.2, lean: 0.15 })],
+    [A, P({ ...IDLE, twist: -0.3, chestTwist: -0.5, lean: 0.3, lSwing: 1.6, lOut: 0.02, lElbow: 0.05, rSwing: 0.7, rElbow: 2.5, headNod: 0.15, lLegSwing: 0.6, lKnee: 0.7 })],
+    [0.7, P({ ...IDLE, twist: -0.1, chestTwist: -0.3, lean: 0.28, lSwing: 1.45, lElbow: 0.5, lOut: 0.1 })],
     [1, IDLE],
   ],
   cross: [
     [0, IDLE],
-    [W, P({ ...IDLE, twist: 0.7, chestTwist: 0.4, rSwing: 0.4, rElbow: 2.5, lean: 0.04 })],
-    [A, P({ ...IDLE, twist: -0.6, chestTwist: -0.7, lean: 0.25, rSwing: 1.62, rOut: 0.02, rElbow: 0.05, lSwing: 1.1, lElbow: 2.5, rLegSwing: -0.5, rKnee: 0.1 })],
+    [W, P({ ...IDLE, twist: 0.8, chestTwist: 0.45, rSwing: 0.4, rElbow: 2.5, lean: 0.15, rKnee: 0.7 })],
+    [A, P({ ...IDLE, twist: -0.7, chestTwist: -0.8, lean: 0.35, rSwing: 1.62, rOut: 0.02, rElbow: 0.05, lSwing: 1.1, lElbow: 2.5, rLegSwing: -0.6, rKnee: 0.15, headNod: 0.2 })],
+    [0.7, P({ ...IDLE, twist: -0.5, chestTwist: -0.5, lean: 0.3, rSwing: 1.4, rElbow: 0.6, rOut: 0.15, rLegSwing: -0.5 })],
     [1, IDLE],
   ],
   hook: [
     [0, IDLE],
-    [W, P({ ...IDLE, twist: 1.0, chestTwist: 0.6, rSwing: 0.9, rOut: 1.3, rElbow: 1.6, lean: 0.1, y: -0.08 })],
-    [A, P({ ...IDLE, twist: -0.9, chestTwist: -0.9, lean: 0.15, rSwing: 1.45, rOut: 1.35, rElbow: 1.5, lSwing: 1.0, lElbow: 2.4, rLegSwing: -0.4 })],
+    [W, P({ ...IDLE, twist: 1.1, chestTwist: 0.7, rSwing: 0.9, rOut: 1.3, rElbow: 1.6, lean: 0.2, y: -0.18, rKnee: 0.8 })],
+    [A, P({ ...IDLE, twist: -1.0, chestTwist: -1.0, lean: 0.25, rSwing: 1.45, rOut: 1.35, rElbow: 1.5, lSwing: 1.0, lElbow: 2.4, rLegSwing: -0.5, headNod: 0.2 })],
+    [0.7, P({ ...IDLE, twist: -1.2, chestTwist: -0.8, lean: 0.2, rSwing: 1.3, rOut: 0.9, rElbow: 1.8, rLegSwing: -0.4 })],
     [1, IDLE],
   ],
   uppercut: [
     [0, IDLE],
-    [W, P({ ...IDLE, y: -0.3, lean: 0.55, twist: 0.6, chestTwist: 0.3, rSwing: -0.3, rElbow: 1.4, lKnee: 1.1, rKnee: 1.0, lLegSwing: 0.6 })],
+    [W, P({ ...IDLE, y: -0.32, lean: 0.6, twist: 0.6, chestTwist: 0.3, rSwing: -0.3, rElbow: 1.4, lKnee: 1.1, rKnee: 1.0, lLegSwing: 0.6 })],
     [A, P({ ...IDLE, y: 0.06, lean: -0.25, twist: -0.6, chestTwist: -0.6, rSwing: 2.4, rOut: 0.1, rElbow: 1.7, lSwing: 1.1, lElbow: 2.4, rLegSwing: -0.6, lKnee: 0.1, headNod: -0.2 })],
+    [0.7, P({ ...IDLE, y: 0.0, lean: -0.1, twist: -0.4, rSwing: 2.6, rElbow: 1.4, rOut: 0.2, lKnee: 0.3 })],
     [1, IDLE],
   ],
   kick: [
     [0, IDLE],
-    [W, P({ ...IDLE, lean: -0.1, twist: 0.4, rLegSwing: 1.3, rKnee: 2.2, lKnee: 0.25, y: -0.02, lSwing: 1.0, rSwing: 0.2, rOut: 0.8 })],
+    [W, P({ ...IDLE, lean: -0.05, twist: 0.4, rLegSwing: 1.3, rKnee: 2.2, lKnee: 0.3, y: -0.06, lSwing: 1.0, rSwing: 0.2, rOut: 0.8 })],
     [A, P({ ...IDLE, lean: -0.45, twist: 0.1, rLegSwing: 1.75, rKnee: 0.05, rLegOut: 0.05, lKnee: 0.2, y: 0.02, lSwing: 1.1, lElbow: 1.9, rSwing: -0.6, rOut: 0.9, rElbow: 0.6, headNod: 0.1 })],
+    [0.7, P({ ...IDLE, lean: -0.2, rLegSwing: 1.1, rKnee: 1.6, y: -0.05, rSwing: -0.3, rOut: 0.7 })],
     [1, IDLE],
   ],
   roundhouse: [
     [0, IDLE],
-    [W, P({ ...IDLE, twist: 1.3, chestTwist: 0.5, lean: 0.1, rLegSwing: 0.7, rLegOut: 1.0, rKnee: 2.0, lKnee: 0.4, rSwing: 0.4, rOut: 1.2, lSwing: 1.3 })],
-    [A, P({ ...IDLE, twist: -1.2, chestTwist: -0.5, lean: -0.5, roll: 0.5, rLegSwing: 1.5, rLegOut: 1.3, rKnee: 0.1, lKnee: 0.3, rSwing: -0.8, rOut: 1.3, rElbow: 0.5, lSwing: 1.2, lOut: 0.6, lElbow: 1.0 })],
-    [1, IDLE],
-  ],
-  throw: [
-    [0, IDLE],
-    [W, P({ ...IDLE, lean: 0.35, twist: 0.2, lSwing: 1.35, rSwing: 1.35, lOut: 0.3, rOut: 0.3, lElbow: 0.5, rElbow: 0.5, lKnee: 0.5, rKnee: 0.4, y: -0.08 })],
-    [A, P({ ...IDLE, twist: -1.5, chestTwist: -0.7, lean: 0.1, roll: 0.35, lSwing: 2.2, rSwing: 2.0, lOut: 0.9, rOut: 0.6, lElbow: 0.15, rElbow: 0.2, rLegSwing: -0.5, lKnee: 0.6, rKnee: 0.2, y: -0.04 })],
+    [W, P({ ...IDLE, twist: 1.4, chestTwist: 0.5, lean: 0.15, rLegSwing: 0.7, rLegOut: 1.0, rKnee: 2.0, lKnee: 0.5, rSwing: 0.4, rOut: 1.2, lSwing: 1.3 })],
+    [A, P({ ...IDLE, twist: -1.3, chestTwist: -0.5, lean: -0.5, roll: 0.5, rLegSwing: 1.5, rLegOut: 1.3, rKnee: 0.1, lKnee: 0.3, rSwing: -0.8, rOut: 1.3, rElbow: 0.5, lSwing: 1.2, lOut: 0.6, lElbow: 1.0 })],
+    [0.7, P({ ...IDLE, twist: -1.8, chestTwist: -0.3, lean: -0.3, roll: 0.3, rLegSwing: 0.6, rLegOut: 1.1, rKnee: 1.2, lKnee: 0.4, rSwing: -0.4, rOut: 1.0 })],
     [1, IDLE],
   ],
   sweep: [
@@ -111,28 +115,71 @@ const ATTACKS = {
     [A, P({ ...CROUCH, twist: -1.3, chestTwist: -0.4, rLegSwing: 1.3, rLegOut: 0.9, rKnee: 0.1, lKnee: 2.1, lLegSwing: 1.4, y: -0.58, lSwing: -0.6, lElbow: 0.4, rSwing: 0.6, rElbow: 1.0 })],
     [1, IDLE],
   ],
+  // the throw as in the clip: both hands to the collar, pull the head down, whip them across the body and
+  // let go with the lead arm carried high
+  throw: [
+    [0, IDLE],
+    [0.14, P({ ...IDLE, lean: 0.35, twist: 0.2, lSwing: 1.55, rSwing: 1.55, lOut: 0.25, rOut: 0.25, lElbow: 0.25, rElbow: 0.25, y: -0.1, lLegSwing: 0.6 })],
+    [W, P({ ...IDLE, lean: 0.75, twist: 0.5, chestTwist: 0.2, lSwing: 0.7, rSwing: 0.7, lOut: 0.2, rOut: 0.2, lElbow: 0.9, rElbow: 0.9, y: -0.26, lKnee: 1.1, rKnee: 0.9, headNod: 0.5 })],
+    [A, P({ ...IDLE, lean: 0.4, twist: -1.0, chestTwist: -0.7, roll: 0.25, lSwing: 0.9, rSwing: 0.5, lOut: 1.0, rOut: 0.4, lElbow: 0.5, rElbow: 0.5, y: -0.2, lKnee: 0.9, rKnee: 0.7, rLegSwing: -0.6 })],
+    [0.62, P({ ...IDLE, lean: 0.05, twist: -1.5, chestTwist: -0.8, roll: 0.4, lSwing: 2.5, rSwing: 0.3, lOut: 0.6, rOut: 0.3, lElbow: 0.3, rElbow: 1.2, y: -0.12, rLegSwing: -0.6, lKnee: 0.5 })],
+    [1, IDLE],
+  ],
 }
 
-// KNOB: the rest of the animations, as [at, pose] lists over their own 0–1
+// KNOB: the rest of the animations, as [at, pose] lists over their own 0–1 (clips without a length,
+// like pinned/mount/ko, run over seconds)
 const CLIPS = {
-  blockhit: [[0, BLOCK], [0.3, P({ ...BLOCK, lean: -0.1, y: -0.1, headNod: 0.35 })], [1, BLOCK]],
-  hit_light: [[0, IDLE], [0.25, P({ ...IDLE, chestLean: -0.4, headNod: -0.45, twist: 0.6, lSwing: 0.5, rSwing: 0.3, lElbow: 1.6, rElbow: 1.8 })], [1, IDLE]],
-  hit_heavy: [[0, IDLE], [0.3, P({ ...IDLE, lean: -0.3, chestLean: -0.55, headNod: -0.6, twist: -0.4, lSwing: 0.2, rSwing: -0.2, lOut: 0.7, rOut: 0.7, lElbow: 1.0, rElbow: 1.0, lKnee: 0.7, rKnee: 0.6, y: -0.12 })], [1, IDLE]],
-  hit_knockback: [[0, IDLE], [0.3, P({ ...IDLE, lean: -0.7, chestLean: -0.5, headNod: -0.7, lSwing: -0.6, rSwing: -0.5, lOut: 1.0, rOut: 1.0, lElbow: 0.6, rElbow: 0.6, lLegSwing: 0.8, rLegSwing: -0.2, lKnee: 0.3, rKnee: 0.9, y: -0.1 })], [0.75, P({ ...IDLE, lean: -0.35, lOut: 0.6, rOut: 0.6, lElbow: 1.2, rElbow: 1.2, y: -0.15, lKnee: 0.8, rKnee: 0.8 })], [1, IDLE]],
+  blockhit: [[0, BLOCK], [0.3, P({ ...BLOCK, lean: 0.0, y: -0.2, headNod: 0.4, lSwing: 1.5, rSwing: 1.35 })], [1, BLOCK]],
+  hit_light: [[0, IDLE], [0.22, P({ ...IDLE, chestLean: -0.45, headNod: -0.55, twist: 0.7, lSwing: 0.5, rSwing: 0.3, lElbow: 1.6, rElbow: 1.8, y: -0.16 })], [0.6, P({ ...IDLE, chestLean: -0.15, headNod: -0.2, twist: 0.5 })], [1, IDLE]],
+  hit_heavy: [[0, IDLE], [0.28, P({ ...IDLE, lean: -0.35, chestLean: -0.6, headNod: -0.7, twist: -0.5, lSwing: 0.2, rSwing: -0.2, lOut: 0.7, rOut: 0.7, lElbow: 1.0, rElbow: 1.0, lKnee: 0.8, rKnee: 0.7, y: -0.2 })], [0.65, P({ ...IDLE, lean: -0.1, chestLean: -0.2, headNod: -0.25, y: -0.16, lKnee: 0.7, rKnee: 0.6 })], [1, IDLE]],
+  hit_knockback: [[0, IDLE], [0.3, STUMBLE], [0.75, P({ ...IDLE, lean: -0.35, lOut: 0.6, rOut: 0.6, lElbow: 1.2, rElbow: 1.2, y: -0.2, lKnee: 0.9, rKnee: 0.9 })], [1, IDLE]],
   hit_launch: [[0, IDLE], [0.35, P({ ...REST, lean: -1.1, chestLean: -0.4, headNod: -0.6, lSwing: 1.4, rSwing: 1.2, lOut: 1.2, rOut: 1.1, lElbow: 1.0, rElbow: 1.0, lLegSwing: 1.1, rLegSwing: 1.3, lKnee: 1.3, rKnee: 1.0 })], [1, P({ ...LYING, y: -0.6, lying: 0.85 })]],
-  down: [[0, P({ ...LYING, y: -0.7 })], [0.3, P({ ...LYING, y: -0.8 })], [1, LYING]],
+  // thrown: folded double by the collar, then spinning through the air legs-up, then flat
+  hit_fling: [
+    [0, IDLE],
+    [0.12, P({ ...IDLE, lean: 1.3, headNod: 0.6, lSwing: 0.3, rSwing: 0.3, lOut: 0.4, rOut: 0.4, lElbow: 0.6, rElbow: 0.6, lKnee: 0.9, rKnee: 0.9, y: -0.3 })],
+    [0.45, P({ ...REST, lying: 0.55, lean: -0.6, chestLean: -0.3, headNod: -0.6, lSwing: 1.9, rSwing: 1.7, lOut: 1.1, rOut: 1.1, lElbow: 0.5, rElbow: 0.5, lLegSwing: 2.3, rLegSwing: 2.0, lKnee: 0.6, rKnee: 0.9, y: -0.2 })],
+    [0.8, P({ ...LYING, y: -0.7, lying: 0.95, lLegSwing: 0.6, rLegSwing: 0.4, lKnee: 0.9, rKnee: 0.6 })],
+    [1, LYING],
+  ],
+  // a standing fall: stumble, go over backwards, bounce; and the same without the stumble when the body
+  // is already on the floor (a landing, the end of a mount)
+  down: [[0, STUMBLE], [0.3, P({ ...LYING, y: -0.55, lying: 0.8, lSwing: 1.0, rSwing: 0.9, lOut: 0.8, rOut: 0.8 })], [0.42, P({ ...LYING, y: -0.84 })], [0.58, P({ ...LYING, y: -0.74 })], [1, LYING]],
+  down_flat: [[0, P({ ...LYING, y: -0.74 })], [0.3, P({ ...LYING, y: -0.8 })], [1, LYING]],
   getup: [[0, LYING], [0.45, P({ ...CROUCH, y: -0.5, lying: 0.15 })], [1, IDLE]],
   ko: [[0, IDLE], [0.18, P({ ...IDLE, lean: -0.5, headNod: -0.6, lSwing: 0.3, rSwing: 0.2, lOut: 0.6, rOut: 0.7, lElbow: 0.9, rElbow: 0.9, lKnee: 0.9, rKnee: 0.7, y: -0.1 })], [0.6, P({ ...LYING, y: -0.74, lying: 0.95 })], [0.72, P({ ...LYING, y: -0.8 })], [1, LYING]],
   stagger: [[0, P({ ...IDLE, lean: 0.4, headNod: 0.5, lSwing: -0.2, rSwing: -0.3, lElbow: 0.6, rElbow: 0.5, lKnee: 0.5, rKnee: 0.5, y: -0.1 })], [0.5, P({ ...IDLE, lean: -0.1, roll: 0.3, headNod: 0.3, lSwing: -0.1, rSwing: 0.1, lElbow: 0.7, rElbow: 0.6, lKnee: 0.6, rKnee: 0.4, y: -0.12 })], [1, P({ ...IDLE, lean: 0.3, roll: -0.2, headNod: 0.4, lSwing: 0.2, rSwing: 0.1, lElbow: 1.0, rElbow: 0.8, y: -0.08 })]],
   dodge: [[0, IDLE], [0.3, CROUCH], [0.7, P({ ...CROUCH, y: -0.3, lean: 0.5 })], [1, IDLE]],
-  // thrown: tumble through the air, land on the back
-  hit_fling: [[0, IDLE], [0.3, P({ ...REST, lean: -1.6, chestLean: -0.3, headNod: -0.5, lSwing: 2.0, rSwing: 1.8, lOut: 1.0, rOut: 1.0, lElbow: 0.6, rElbow: 0.6, lLegSwing: 0.8, rLegSwing: 1.0, lKnee: 0.8, rKnee: 0.9 })], [1, P({ ...LYING, y: -0.6, lying: 0.9 })]],
-  // the mount: reach down and drop onto them, kneel, alternate punches, then stand back up
-  grab: [[0, IDLE], [0.5, P({ ...IDLE, lean: 0.6, y: -0.2, lSwing: 1.5, rSwing: 1.5, lElbow: 0.3, rElbow: 0.3, lOut: 0.25, rOut: 0.25, lKnee: 0.9, rKnee: 0.9 })], [1, MOUNT]],
+  // the takedown as in the clip: drop low and scoop, heave them up and over, then drop onto the chest
+  grab: [
+    [0, IDLE],
+    [0.3, P({ ...IDLE, y: -0.36, lean: 0.85, lSwing: 1.0, rSwing: 1.0, lOut: 0.3, rOut: 0.3, lElbow: 0.4, rElbow: 0.4, lKnee: 1.4, rKnee: 1.2, lLegSwing: 0.9, headNod: 0.4 })],
+    [0.6, P({ ...IDLE, y: -0.05, lean: -0.15, twist: 0.3, lSwing: 2.5, rSwing: 2.5, lOut: 0.4, rOut: 0.4, lElbow: 0.5, rElbow: 0.5, lKnee: 0.3, rKnee: 0.3, headNod: -0.2 })],
+    [0.85, P({ ...MOUNT, y: -0.3, lean: 0.7, lSwing: 1.3, rSwing: 1.3, lElbow: 0.8, rElbow: 0.8, headNod: 0.5 })],
+    [1, MOUNT],
+  ],
   mount: [[0, MOUNT], [1, MOUNT]],
-  pound_l: [[0, MOUNT], [0.4, P({ ...MOUNT, lean: 0.95, twist: 0.3, chestTwist: 0.35, lSwing: 1.9, lOut: 0.05, lElbow: 0.1, rSwing: 0.6, rElbow: 2.2, headNod: 0.6 })], [0.7, P({ ...MOUNT, lean: 0.4, twist: -0.1, lSwing: -0.3, lElbow: 1.4, lOut: 0.5 })], [1, MOUNT]],
-  pound_r: [[0, MOUNT], [0.4, P({ ...MOUNT, lean: 0.95, twist: -0.3, chestTwist: -0.35, rSwing: 1.9, rOut: 0.05, rElbow: 0.1, lSwing: 0.6, lElbow: 2.2, headNod: 0.6 })], [0.7, P({ ...MOUNT, lean: 0.4, twist: 0.1, rSwing: -0.3, rElbow: 1.4, rOut: 0.5 })], [1, MOUNT]],
-  pinned: [[0, PINNED], [1, PINNED]],
+  // the pounds: cock the arm over the shoulder, drive it down into the face, drag it back
+  pound_l: [[0, MOUNT], [0.18, P({ ...MOUNT, lean: 0.2, twist: 0.45, chestTwist: 0.2, lSwing: 2.7, lElbow: 1.3, lOut: 0.5, rSwing: 0.6, rElbow: 2.1, headNod: 0.15 })], [0.4, P({ ...MOUNT, lean: 1.05, twist: 0.25, chestTwist: 0.3, lSwing: 1.7, lOut: 0.08, lElbow: 0.05, rSwing: 0.5, rElbow: 2.0, headNod: 0.7, y: -0.49 })], [0.72, P({ ...MOUNT, lean: 0.5, twist: -0.1, lSwing: -0.2, lElbow: 1.3, lOut: 0.5 })], [1, MOUNT]],
+  pound_r: [[0, MOUNT], [0.18, P({ ...MOUNT, lean: 0.2, twist: -0.45, chestTwist: -0.2, rSwing: 2.7, rElbow: 1.3, rOut: 0.5, lSwing: 0.6, lElbow: 2.1, headNod: 0.15 })], [0.4, P({ ...MOUNT, lean: 1.05, twist: -0.25, chestTwist: -0.3, rSwing: 1.7, rOut: 0.08, rElbow: 0.05, lSwing: 0.5, lElbow: 2.0, headNod: 0.7, y: -0.49 })], [0.72, P({ ...MOUNT, lean: 0.5, twist: 0.1, rSwing: -0.2, rElbow: 1.3, rOut: 0.5 })], [1, MOUNT]],
+  // pinned runs over seconds: scooped and flipped legs-up in the first third of a second, then flat with
+  // the arms up
+  pinned: [
+    [0, P({ ...IDLE, lean: 0.5, headNod: 0.4, lKnee: 1.0, rKnee: 1.0, y: -0.3 })],
+    [0.16, P({ ...REST, lying: 0.7, lean: -0.3, headNod: -0.5, lSwing: 1.6, rSwing: 1.5, lOut: 0.9, rOut: 0.9, lElbow: 0.4, rElbow: 0.4, lLegSwing: 2.6, rLegSwing: 2.3, lKnee: 0.3, rKnee: 0.6, y: -0.45 })],
+    [0.34, P({ ...PINNED, y: -0.82 })],
+    [0.5, PINNED],
+    [1, PINNED],
+  ],
+  // the same flip for a body scooped up off the floor
+  pinned_flat: [
+    [0, P({ ...LYING, y: -0.74 })],
+    [0.18, P({ ...REST, lying: 0.7, lean: -0.3, headNod: -0.5, lSwing: 1.6, rSwing: 1.5, lOut: 0.9, rOut: 0.9, lElbow: 0.4, rElbow: 0.4, lLegSwing: 2.6, rLegSwing: 2.3, lKnee: 0.3, rKnee: 0.6, y: -0.45 })],
+    [0.34, P({ ...PINNED, y: -0.82 })],
+    [0.5, PINNED],
+    [1, PINNED],
+  ],
   stand: [[0, MOUNT], [0.5, CROUCH], [1, IDLE]],
   ko_flat: [[0, PINNED], [0.4, LYING], [1, LYING]],
 }
@@ -166,8 +213,27 @@ const sample = (frames, k, phases) => {
   return prev[1]
 }
 
+// KNOB: the got-hit flinch: head snap (rad) and, pinned, how far the arms fly up; the body flash (0–1)
+const FLINCH = { head: 0.7, arms: 0.5, flash: 0.7, s: 0.3 }
+
+// a got-hit flinch on top of whatever the pose is: the head snaps to the side the punch came from, a pinned
+// body's arms fly up
+const flinch = (pose, f) => {
+  if (f.hitFlash <= 0) return pose
+  const k = Math.min(1, f.hitFlash / FLINCH.s)
+  const out = { ...pose, headTurn: pose.headTurn + f.hitSide * FLINCH.head * k, roll: pose.roll + f.hitSide * 0.12 * k }
+  if (f.state === 'pinned') {
+    out.lSwing += FLINCH.arms * k
+    out.rSwing += FLINCH.arms * k
+    out.lElbow -= 0.5 * k
+    out.rElbow -= 0.5 * k
+  }
+  return out
+}
+
 // the pose a fighter wants right now
-const targetPose = (f, time) => {
+const targetPose = (f, time) => flinch(rawPose(f, time), f)
+const rawPose = (f, time) => {
   const { anim, k, phases } = animOf(f)
   if (ATTACKS[anim]) return sample(ATTACKS[anim], k, phases)
   if (CLIPS[anim]) return sample(CLIPS[anim], k, phases)
@@ -348,6 +414,7 @@ export function createFightScene(container) {
   const figures = [makeFigure(matA), makeFigure(matB)]
   figures.forEach((fig) => scene.add(fig.root))
 
+  const flashColor = new Color('#ffffff')
   const matBurst = new MeshBasicMaterial({ transparent: true, opacity: 1, depthWrite: false, blending: AdditiveBlending })
   const bursts = []
 
@@ -359,6 +426,7 @@ export function createFightScene(container) {
     matLine.color.set(t.line)
     matA.color.set(t.fg)
     matB.color.set(t.muted)
+    flashColor.set(t.fg)
     matBurst.color.set(t.fg)
     hemi.color.set(t.fg)
     hemi.groundColor.set(t.bg)
@@ -396,6 +464,9 @@ export function createFightScene(container) {
       const want = targetPose(f, time + i * 1.3)
       for (const k of Object.keys(REST)) fig.pose[k] = lerp(fig.pose[k], want[k], rate)
       applyPose(fig, fig.pose, f)
+      // the body lights up for a beat when hit
+      const mat = i === 0 ? matA : matB
+      mat.emissive.copy(flashColor).multiplyScalar(f.hitFlash > 0 ? FLINCH.flash * Math.min(1, f.hitFlash / FLINCH.s) : 0)
     })
 
     // camera: side-on to the pair, pulled back by their gap, never flipping across

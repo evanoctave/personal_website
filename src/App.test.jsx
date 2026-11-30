@@ -282,11 +282,17 @@ describe('site', () => {
     expect(screen.getByRole('img', { name: 'Fight arena' })).toBeInTheDocument()
     // jsdom has no WebGL: the page says so instead of a blank box
     expect(screen.getByText(/needs WebGL/)).toBeInTheDocument()
-    // the fight owns I (P2 heavy): the site must not invert
-    fireEvent.keyDown(window, { key: 'i' })
-    expect(document.documentElement.dataset.fxInverted).toBe('false')
+    // the fight owns K (heavy) and space (dodge), by key code: it claims them so the site leaves them alone
+    const heavy = new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', bubbles: true })
+    window.dispatchEvent(heavy)
+    expect(heavy.fxClaimed).toBe(true)
+    const dodge = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })
+    window.dispatchEvent(dodge)
+    expect(dodge.fxClaimed).toBe(true)
     // ...but a key it doesn't own still does its usual thing
-    fireEvent.keyDown(window, { key: 'g' })
+    fireEvent.keyDown(window, { key: 'i', code: 'KeyI' })
+    expect(document.documentElement.dataset.fxInverted).toBe('true')
+    fireEvent.keyDown(window, { key: 'g', code: 'KeyG' })
     expect(document.documentElement.dataset.fxGrid).toBe('true')
     expect(played()).toHaveLength(0)
   })
