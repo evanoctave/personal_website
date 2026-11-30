@@ -69,11 +69,15 @@ don't fire mid-fight. `/`, `` ` ``, `?`, Esc and 67 still work.
 
 ## Sounds (page)
 
-- `hit` (not blocked) → random id from `HIT_SOUNDS` (boom, pipe, bruh, oof, augh, fahh, bong, fart,
-  grenade, sus, eating, boowomp, wilhelm, yippee, xperror, fortnite). Blocked → `boowomp`.
-- `guardBreak` → `pipe`. `down` → `augh`. `comboEnd` → one of `flintknock` / `heavysniper`, and `horse`.
-  `ko` → `ohno`.
-- `flintknock` and `heavysniper` are in `SFX` (words `flint`, `sniper`) so they're on the soundboard.
+Guns, bombs and the horse only (changed 2026-11-30; the first cut drew from the whole board).
+
+- `hit` (not blocked) → random id from `HIT_SOUNDS`: flintknock, heavysniper, shotgun, awp, deagle,
+  pump, ak, cannon, explosion, tnt, rocket, grenade, boom, horse. Blocked → `boom`.
+- `guardBreak` → `explosion`. `down` → `cannon`. `comboEnd` → one of `flintknock` / `heavysniper`,
+  and `horse`. `ko` → `nuke`.
+- The ten gun/bomb clips (explosion, nuke, tnt, shotgun, awp, deagle, pump, ak, rocket, cannon) were
+  pulled from public YouTube uploads like the rest, trimmed to 2.5–4 s, normalised, and live in `SFX`
+  so the soundboard has them too (ids next to each entry in `sfx.js`).
 - All through `playSfx`, so M / mute applies. The page calls `findEgg('fight')` on mount.
 
 ## 3D (`scene.js`, three.js, loaded lazily, WebGL only)

@@ -29,6 +29,17 @@ export const SFX = {
   boowomp: { label: 'boo-womp', words: ['boowomp', 'womp'], pop: 'womp', yt: 'Xsrjy7140Lw' },
   flintknock: { label: 'flint-knock', words: ['flint'], pop: 'KNOCK', yt: 'JvtsOCmCxqQ' },
   heavysniper: { label: 'heavy sniper', words: ['sniper'], pop: 'BANG', shake: true, yt: 'MLHuzRDp8S8' },
+  // the loud ones: the fight page (pages/FightPage.jsx) draws its hit sounds from these
+  explosion: { label: 'explosion', words: ['explosion', 'explode'], pop: 'KABOOM', shake: true, yt: 'HTXiJpCDiH4' },
+  nuke: { label: 'nuke', words: ['nuke', 'bomb'], pop: '☢', shake: true, yt: 'YI6PbKl1QDA' },
+  tnt: { label: 'minecraft tnt', words: ['tnt', 'creeper'], pop: 'tnt', shake: true, yt: 'tUlthCngK9U' },
+  shotgun: { label: 'shotgun', words: ['shotgun'], pop: 'BLAM', shake: true, yt: 'GSLVp9zCdeg' },
+  awp: { label: 'awp', words: ['awp'], pop: 'AWP', shake: true, yt: 'XLaJIXZ5QUc' },
+  deagle: { label: 'deagle', words: ['deagle'], pop: 'BANG', shake: true, yt: 'bdjxBg55mRk' },
+  pump: { label: 'fortnite pump', words: ['pump'], pop: 'PUMP', shake: true, yt: 'x5Kr5ubQZmU' },
+  ak: { label: 'ak-47', words: ['akfortyseven', 'rifle'], pop: 'brrrt', shake: true, yt: 'GAWKHBycWvQ' },
+  rocket: { label: 'rocket launcher', words: ['rocket', 'rpg'], pop: 'RPG', shake: true, yt: 'bAm42Cjd-SQ' },
+  cannon: { label: 'cannon', words: ['cannon'], pop: 'BOOM', shake: true, yt: 'WdFxHb9wpW8' },
 }
 
 for (const [id, sound] of Object.entries(SFX)) sound.src = `/sfx/${id}.mp3`

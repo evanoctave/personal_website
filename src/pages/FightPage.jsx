@@ -19,16 +19,16 @@ export const KEYS = [
 const START_KEY = 'enter'
 const CLAIMED = new Set([START_KEY, ...KEYS.flatMap((map) => Object.values(map))])
 
-// KNOB: the sounds. a landed hit picks one of HIT_SOUNDS at random; a block plays BLOCK_SOUND; a guard
-// break GUARD_BREAK; a knockdown adds DOWN_SOUND; a combo ending plays one of FINISHERS plus
-// FINISHER_EXTRA; a KO plays KO_SOUND
-const HIT_SOUNDS = ['boom', 'pipe', 'bruh', 'oof', 'augh', 'fahh', 'bong', 'fart', 'grenade', 'sus', 'eating', 'boowomp', 'wilhelm', 'yippee', 'xperror', 'fortnite']
-const BLOCK_SOUND = 'boowomp'
-const GUARD_BREAK = 'pipe'
-const DOWN_SOUND = 'augh'
+// KNOB: the sounds — guns, bombs and the horse only (all in src/fx/sfx.js). a landed hit picks one of
+// HIT_SOUNDS at random; a block plays BLOCK_SOUND; a guard break GUARD_BREAK; a knockdown adds
+// DOWN_SOUND; a combo ending plays one of FINISHERS plus FINISHER_EXTRA; a KO plays KO_SOUND
+const HIT_SOUNDS = ['flintknock', 'heavysniper', 'shotgun', 'awp', 'deagle', 'pump', 'ak', 'cannon', 'explosion', 'tnt', 'rocket', 'grenade', 'boom', 'horse']
+const BLOCK_SOUND = 'boom'
+const GUARD_BREAK = 'explosion'
+const DOWN_SOUND = 'cannon'
 const FINISHERS = ['flintknock', 'heavysniper']
 const FINISHER_EXTRA = 'horse'
-const KO_SOUND = 'ohno'
+const KO_SOUND = 'nuke'
 // KNOB: the names over the bars
 const NAMES = { pvp: ['P1', 'P2'], cpu: ['YOU', 'CPU'] }
 // KNOB: what the move is called in the hit flash
@@ -217,8 +217,8 @@ export default function FightPage() {
       <h1>1v1</h1>
       <p className="fight-intro">
         One keyboard, two fighters. Light and heavy chain into strings; dodge has i-frames; a guard
-        can break. Every hit plays something from the soundboard, and a finished combo is a flint-knock
-        or a heavy sniper, plus the horse. <kbd>M</kbd> mutes.
+        can break. Every hit is a gunshot, a bomb or the horse; a finished combo is a flint-knock or a
+        heavy sniper, plus the horse again. <kbd>M</kbd> mutes.
       </p>
       <div className="fight-bar">
         <div className="fight-modes" role="group" aria-label="Mode">
