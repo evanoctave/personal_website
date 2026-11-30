@@ -1,318 +1,395 @@
-// The fight sim for /fight (pages/FightPage.jsx): two verlet stick figures, moves, hits, combos, KO.
-// Pure data in, events out — no DOM, no sound (the page turns events into sounds and sparks).
+// The fight sim for /fight (pages/FightPage.jsx): two fighters on a round floor, SIFU-style chain
+// strings, dodges with i-frames, a guard meter, hitstop, knockdowns. Pure data in, events out — no
+// three.js, no sound here (scene.js draws it, the page plays the sounds).
 // Design: docs/superpowers/specs/2026-11-29-fight-design.md
 //
-// createWorld() → world. startRound(world) puts both fighters up. step(world, inputs, dt) advances
-// time and returns the events that happened: { type: 'hit', by, move, blocked } · { type: 'comboEnd',
-// by, hits } · { type: 'ko', who }. inputs is [p1, p2], each { left, right, block, attack } where
-// attack is one of MOVES' keys for the frame the key went down, else null.
+// createWorld() → world. startRound(world) puts both up. step(world, inputs, dt) advances time and
+// returns the events: { type: 'hit', by, move, reaction, blocked, x, y, z } · { type: 'guardBreak', who }
+// · { type: 'dodged', who } · { type: 'dodge', who } · { type: 'down', who } · { type: 'comboEnd', by, hits }
+// · { type: 'ko', who }. inputs is [p1, p2], each { mx, mz, light, heavy, block, dodge }: mx/mz a
+// world-space move direction (-1..1), light/heavy/dodge true on the frame the key went down, block
+// true while held.
+//
+// units: metres and seconds. x/z is the floor, y is up. facing is a yaw in radians (0 = +x).
 
-// KNOB: arena size (logical px; the canvas scales to fit) and where the floor is
-export const WIDTH = 900
-export const HEIGHT = 420
-export const GROUND = HEIGHT - 48
-// KNOB: how far in from each edge a fighter can stand
-const WALL = 40
-// KNOB: physics step (s), gravity (px/s²), verlet damping (1 = no air drag), constraint passes
+// KNOB: arena radius (m) and where the two start
+export const ARENA_R = 5
+const START_X = 1.3
+// KNOB: fixed sim step (s)
 const H = 1 / 120
-const GRAVITY = 1400
-const DAMPING = 0.992
-const ITERATIONS = 5
-// KNOB: walk speed (px/s), standing hip height above the floor, how close two hips can get
-const WALK = 150
-const STAND = 50
-const MIN_GAP = 36
-// KNOB: hits — strike radius, head radius, torso thickness (px); combo window (s); block damage/knockback factors
-const STRIKE_R = 14
-export const HEAD_R = 9
-const TORSO_R = 14
-const COMBO_WINDOW = 0.9
-const BLOCK_DMG = 0.2
-const BLOCK_PUSH = 0.3
-// KNOB: hitstun — how much body control is left while stunned (0 = full ragdoll) and how long it takes to come back
-const STUN_CONTROL = 0.12
-const RECOVER_S = 0.25
-// KNOB: hp per fighter
+// KNOB: body radius (m) and how close two fighters can stand (m, centre to centre)
+export const BODY_R = 0.34
+const MIN_GAP = 0.78
+// KNOB: movement — top speed (m/s), how much slower backing off is, acceleration (1/s), turn rate (rad/s)
+const SPEED = 3.0
+const BACK_PENALTY = 0.8
+const ACCEL = 14
+const TURN = 14
+// KNOB: dodge — distance (m), duration (s), i-frame window (s from start), recovery after (s)
+export const DODGE = { dist: 2.1, time: 0.32, iStart: 0.03, iEnd: 0.23, recover: 0.1 }
+// KNOB: guard meter — max, regen per second (after REGEN_DELAY s without blocking), stagger length (s),
+// what it refills to after a guard break
+export const MAX_GUARD = 100
+const GUARD_REGEN = 14
+const REGEN_DELAY = 0.7
+const STAGGER_S = 1.4
+const GUARD_AFTER_BREAK = 55
+// KNOB: block stun (s) and how hard a block shoves you (m/s)
+const BLOCKSTUN = 0.16
+const BLOCK_PUSH = 1.2
+// KNOB: how long a knockdown keeps you on the floor, and the get-up (s)
+const DOWN_S = 0.9
+const GETUP_S = 0.55
+// KNOB: the chain window — idle longer than this and the next press starts a fresh string (s)
+const CHAIN_RESET = 0.35
+// KNOB: combo window (s between hits that still count as one combo)
+const COMBO_WINDOW = 1.0
+// KNOB: gravity for launches (m/s²)
+const GRAVITY = 16
 export const MAX_HP = 100
 
-// a fighter's points, all relative to the hip. x is forward (the way it faces), y is down.
-// 'f' = front limb (toward the opponent), 'b' = back limb. shoulders sit at the neck.
-const BONES = [
-  ['hip', 'neck', 44], ['neck', 'head', 16],
-  ['neck', 'fe', 20], ['fe', 'fh', 20], ['neck', 'be', 20], ['be', 'bh', 20],
-  ['hip', 'fk', 26], ['fk', 'ff', 26], ['hip', 'bk', 26], ['bk', 'bf', 26],
-]
-// KNOB: poses — where each point wants to be, relative to the hip, facing right. keep each limb's
-// segments close to the bone lengths above (20/20 arms, 26/26 legs): a target the bones can't reach
-// becomes a constant push on the body, and it drifts
-const IDLE = { neck: [0, -44], head: [2, -60], fe: [12, -28], fh: [24, -44], be: [-10, -27], bh: [6, -39], fk: [10, 24], ff: [14, STAND], bk: [-8, 24], bf: [-14, STAND] }
-const WALK_A = { ...IDLE, fk: [16, 22], ff: [24, STAND], bk: [-12, 22], bf: [-22, STAND] }
-const WALK_B = { ...IDLE, fk: [4, 24], ff: [2, STAND], bk: [0, 24], bf: [-4, STAND] }
-const BLOCK = { ...IDLE, fe: [12, -36], fh: [8, -56], be: [2, -34], bh: [4, -52], head: [-2, -58] }
+// KNOB: the reactions a hit can cause. stun = seconds locked, push = shove speed (m/s, decays)
+export const REACTIONS = {
+  light: { stun: 0.3, push: 1.0 },
+  heavy: { stun: 0.46, push: 1.8 },
+  knockback: { stun: 0.6, push: 5 },
+  launch: { stun: 0.5, push: 1.5, up: 4.6 }, // lands into a knockdown
+  knockdown: { stun: 0.4, push: 2.6 }, // straight to the floor
+}
 
-// KNOB: the moves. times in seconds (windup → hit → recover), damage, which point strikes, the pose
-// during the hit frames (the windup pose is a mild version of it), the shove given to whoever gets hit
-// (x forward, y up is negative), how long they're stunned. `cancel` = seconds into recover when the
-// next move may start (the combo flow)
+// KNOB: the moves. times in s (windup → active → recover); `cancel` = s after the active window opens
+// when a buffered next press fires (the chain flow). reach = max centre-to-centre distance that connects
+// (m). lunge = how far the attacker steps in during the windup (m). hitstop = freeze on contact (s)
 export const MOVES = {
-  jab: {
-    windup: 0.06, hit: 0.08, recover: 0.16, cancel: 0.02, damage: 6, strike: 'fh', stun: 0.2,
-    pose: { ...IDLE, fe: [20, -44], fh: [40, -44], head: [6, -58] }, shove: [260, -40],
-  },
-  hook: {
-    windup: 0.14, hit: 0.1, recover: 0.3, cancel: 0.1, damage: 12, strike: 'bh', stun: 0.38,
-    pose: { ...IDLE, be: [22, -54], bh: [42, -50], fe: [4, -30], fh: [10, -48], neck: [6, -42], head: [10, -56] }, shove: [520, -140],
-  },
-  uppercut: {
-    windup: 0.16, hit: 0.1, recover: 0.34, cancel: 0.12, damage: 14, strike: 'fh', stun: 0.5,
-    pose: { ...IDLE, fe: [24, -52], fh: [30, -76], neck: [4, -42], head: [6, -58], fk: [14, 22], ff: [18, STAND] }, shove: [160, -620],
-  },
-  kick: {
-    windup: 0.14, hit: 0.1, recover: 0.32, cancel: 0.1, damage: 10, strike: 'ff', stun: 0.32,
-    pose: { ...IDLE, fk: [24, -10], ff: [48, -20], neck: [-8, -44], head: [-8, -60], fe: [2, -30], fh: [10, -46], bh: [-16, -36] }, shove: [620, -90],
-  },
+  jab: { chain: 'L', windup: 0.08, active: 0.07, recover: 0.22, cancel: 0.1, damage: 5, guard: 8, reach: 1.15, lunge: 0.25, reaction: 'light', hitstop: 0.05 },
+  cross: { chain: 'LL', windup: 0.1, active: 0.07, recover: 0.26, cancel: 0.12, damage: 7, guard: 10, reach: 1.2, lunge: 0.3, reaction: 'light', hitstop: 0.06 },
+  hook: { chain: 'LLL', windup: 0.16, active: 0.08, recover: 0.38, cancel: 0.2, damage: 12, guard: 16, reach: 1.2, lunge: 0.35, reaction: 'knockback', hitstop: 0.09 },
+  uppercut: { chain: 'LLH', windup: 0.18, active: 0.08, recover: 0.46, cancel: 0.26, damage: 14, guard: 18, reach: 1.1, lunge: 0.3, reaction: 'launch', hitstop: 0.1 },
+  kick: { chain: 'H', windup: 0.16, active: 0.09, recover: 0.34, cancel: 0.16, damage: 9, guard: 14, reach: 1.45, lunge: 0.3, reaction: 'heavy', hitstop: 0.07 },
+  roundhouse: { chain: 'HH', windup: 0.22, active: 0.1, recover: 0.5, cancel: 0.3, damage: 16, guard: 22, reach: 1.5, lunge: 0.4, reaction: 'knockdown', hitstop: 0.11 },
+  sweep: { chain: 'LH', windup: 0.16, active: 0.1, recover: 0.42, cancel: 0.24, damage: 8, guard: 20, reach: 1.3, lunge: 0.2, reaction: 'knockdown', low: true, hitstop: 0.08 },
 }
-const WINDUP_POSE = {}
-for (const [id, move] of Object.entries(MOVES)) {
-  // the windup leans halfway between idle and the hit pose
-  WINDUP_POSE[id] = Object.fromEntries(Object.keys(IDLE).map((k) => [k, [(IDLE[k][0] + move.pose[k][0]) / 2, (IDLE[k][1] + move.pose[k][1]) / 2]]))
-}
+const BY_CHAIN = Object.fromEntries(Object.entries(MOVES).map(([id, move]) => [move.chain, id]))
+export const moveLength = (move) => move.windup + move.active + move.recover
 
-const point = (x, y) => ({ x, y, px: x, py: y })
-
-const makeFighter = (x, facing) => {
-  const points = { hip: point(x, GROUND - STAND) }
-  for (const [name, [dx, dy]] of Object.entries(IDLE)) points[name] = point(x + dx * facing, GROUND - STAND + dy)
-  return {
-    points,
-    // where the fighter means to stand. walking moves it; while standing the hip is pulled to it, so a
-    // swing's recoil can't slide the body away. a shove moves the hip and the anchor follows
-    x,
-    facing,
-    hp: MAX_HP,
-    state: 'idle', // idle | walk | attack | block | hitstun | ko
-    move: null,
-    t: 0, // seconds in the current state
-    hitDone: false,
-    control: 1,
-    stun: 0,
-    walkPhase: 0,
-    combo: { hits: 0, timer: 0 },
-    ai: { cool: 0.6, retreat: 0 },
-  }
-}
+const makeFighter = (x, facing) => ({
+  x, y: 0, z: 0,
+  vx: 0, vy: 0, vz: 0,
+  facing,
+  hp: MAX_HP,
+  guard: MAX_GUARD,
+  state: 'idle', // idle | walk | block | attack | dodge | hit | down | getup | stagger | ko
+  move: null,
+  reaction: null,
+  t: 0, // seconds in the current state
+  dur: 0, // how long the current state lasts (0 = until something changes)
+  chain: '',
+  chainIdle: 0,
+  buffered: null,
+  hitDone: false,
+  dodgeDir: { x: 0, z: 0 },
+  pushX: 0, pushZ: 0,
+  sinceBlock: 0,
+  walkPhase: 0,
+  moveRel: { f: 0, s: 0 }, // movement relative to facing (forward, sideways) for the walk animation
+  combo: { hits: 0, timer: 0 },
+  ai: { cool: 0.8, plan: [], side: 1, retreat: 0, strafe: 0 },
+})
 
 export const createWorld = () => ({
   phase: 'ready', // ready | fight | over
   time: 0,
   acc: 0,
-  fighters: [makeFighter(WIDTH * 0.32, 1), makeFighter(WIDTH * 0.68, -1)],
+  hitstop: 0,
+  shake: 0,
+  fighters: [makeFighter(-START_X, 0), makeFighter(START_X, Math.PI)],
   winner: null,
 })
 
 export const startRound = (world) => {
-  world.fighters = [makeFighter(WIDTH * 0.32, 1), makeFighter(WIDTH * 0.68, -1)]
+  world.fighters = [makeFighter(-START_X, 0), makeFighter(START_X, Math.PI)]
   world.phase = 'fight'
   world.winner = null
   world.time = 0
+  world.hitstop = 0
 }
 
-const setState = (f, state, move = null) => {
+const setState = (f, state, extra = {}) => {
   f.state = state
-  f.move = move
   f.t = 0
+  f.dur = 0
+  f.move = null
+  f.reaction = null
   f.hitDone = false
+  Object.assign(f, extra)
 }
 
-const moveLength = (move) => move.windup + move.hit + move.recover
+const startMove = (f, id) => {
+  const move = MOVES[id]
+  setState(f, 'attack', { move: id, dur: moveLength(move) })
+  f.chain = move.chain
+  f.buffered = null
+}
 
-// the pose a fighter is reaching for right now
-const poseOf = (f) => {
-  if (f.state === 'attack') {
-    const move = MOVES[f.move]
-    if (f.t < move.windup) return WINDUP_POSE[f.move]
-    if (f.t < move.windup + move.hit) return move.pose
-    return IDLE
+// what the next press would do given the current string
+export const nextMove = (f, button) => BY_CHAIN[f.chain + button] ?? BY_CHAIN[button]
+
+const canAct = (f) => f.state === 'idle' || f.state === 'walk' || f.state === 'block'
+
+const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
+const angleTo = (a, b) => Math.atan2(b.z - a.z, b.x - a.x)
+const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
+
+const applyInput = (f, input, events, who) => {
+  if (!canAct(f) && f.state !== 'attack' && f.state !== 'dodge') return
+  const button = input.light ? 'L' : input.heavy ? 'H' : null
+
+  // attacks: now if free, buffered if mid-move (fires at the cancel point)
+  if (button) {
+    if (canAct(f)) {
+      startMove(f, nextMove(f, button))
+      return
+    }
+    if (f.state === 'attack' || (f.state === 'dodge' && f.t > DODGE.time * 0.5)) f.buffered = button
   }
-  if (f.state === 'block') return BLOCK
-  if (f.state === 'walk') return Math.floor(f.walkPhase) % 2 ? WALK_A : WALK_B
-  return IDLE
-}
 
-// how hard the pose pulls each step: 1 while standing, ~0 in hitstun / ko
-const controlOf = (f) => {
-  if (f.state === 'ko') return 0
-  if (f.state === 'hitstun') return STUN_CONTROL
-  return f.control
-}
-
-const canAct = (f) => {
-  if (f.state === 'idle' || f.state === 'walk' || f.state === 'block') return true
-  if (f.state === 'attack') {
-    const move = MOVES[f.move]
-    return f.t >= move.windup + move.hit + move.cancel
-  }
-  return false
-}
-
-const applyInput = (f, input, dt) => {
-  if (f.state === 'ko' || f.state === 'hitstun') return
-  const wantsMove = (input.left ? -1 : 0) + (input.right ? 1 : 0)
-  if (input.attack && MOVES[input.attack] && canAct(f)) {
-    setState(f, 'attack', input.attack)
+  if (input.dodge && (canAct(f) || (f.state === 'attack' && f.t >= MOVES[f.move].windup + MOVES[f.move].active))) {
+    const len = Math.hypot(input.mx, input.mz)
+    const dir = len > 0.2
+      ? { x: input.mx / len, z: input.mz / len }
+      : { x: -Math.cos(f.facing), z: -Math.sin(f.facing) } // no direction = back off
+    setState(f, 'dodge', { dur: DODGE.time + DODGE.recover, dodgeDir: dir })
+    f.buffered = null
+    events.push({ type: 'dodge', who })
     return
   }
-  if (f.state === 'attack') return
+
+  if (!canAct(f)) return
+
   if (input.block) {
     if (f.state !== 'block') setState(f, 'block')
+    f.sinceBlock = 0
     return
   }
-  if (wantsMove) {
+
+  const len = Math.hypot(input.mx, input.mz)
+  if (len > 0.2) {
     if (f.state !== 'walk') setState(f, 'walk')
-    f.x = Math.max(WALL, Math.min(WIDTH - WALL, f.x + wantsMove * WALK * dt))
-    f.walkPhase += dt * 7
   } else if (f.state !== 'idle') {
     setState(f, 'idle')
   }
 }
 
-const shove = (f, [fx, fy], facing, scale) => {
-  // a shove is a velocity change on the upper body, which the constraints spread to the rest
-  for (const name of ['head', 'neck', 'hip']) {
-    const p = f.points[name]
-    const w = name === 'hip' ? 0.6 : 1
-    p.px -= fx * facing * H * scale * w
-    p.py -= fy * H * scale * w
+const moveFighter = (f, other, input) => {
+  const toOther = angleTo(f, other)
+  // lock-on: always square up, smoothly, unless flat on the floor
+  if (f.state !== 'down' && f.state !== 'ko' && f.state !== 'getup') {
+    const delta = wrap(toOther - f.facing)
+    f.facing = wrap(f.facing + Math.max(-TURN * H, Math.min(TURN * H, delta)))
+  }
+
+  let tx = 0
+  let tz = 0
+  f.moveRel = { f: 0, s: 0 }
+  if (f.state === 'walk' || f.state === 'block') {
+    const len = Math.hypot(input.mx, input.mz)
+    if (len > 0.2) {
+      const dx = input.mx / len
+      const dz = input.mz / len
+      // slower backwards/sideways, slower while guarding
+      const fwd = dx * Math.cos(f.facing) + dz * Math.sin(f.facing)
+      const side = -dx * Math.sin(f.facing) + dz * Math.cos(f.facing)
+      const speed = (SPEED - BACK_PENALTY * Math.max(0, -fwd) - 0.4 * (1 - Math.abs(fwd))) * (f.state === 'block' ? 0.45 : 1)
+      tx = dx * speed
+      tz = dz * speed
+      f.walkPhase += H * speed * 2.6
+      f.moveRel = { f: fwd, s: side }
+    }
+  }
+  if (f.state === 'attack') {
+    const move = MOVES[f.move]
+    // the lunge: step toward them during the windup, but never into them
+    if (f.t < move.windup && dist(f, other) > MIN_GAP + 0.1) {
+      const v = move.lunge / move.windup
+      tx = Math.cos(f.facing) * v
+      tz = Math.sin(f.facing) * v
+    }
+  }
+  if (f.state === 'dodge' && f.t < DODGE.time) {
+    // ease out: fast at first
+    const k = 1 - f.t / DODGE.time
+    const v = (DODGE.dist / DODGE.time) * 2 * k
+    tx = f.dodgeDir.x * v
+    tz = f.dodgeDir.z * v
+  }
+  const stiff = f.state === 'dodge' || f.state === 'attack' ? 1 : Math.min(1, ACCEL * H)
+  f.vx += (tx - f.vx) * stiff
+  f.vz += (tz - f.vz) * stiff
+
+  // being shoved: a decaying push on top
+  f.x += (f.vx + f.pushX) * H
+  f.z += (f.vz + f.pushZ) * H
+  const decay = Math.exp(-H * 6)
+  f.pushX *= decay
+  f.pushZ *= decay
+
+  // in the air (launched)
+  if (f.y > 0 || f.vy > 0) {
+    f.vy -= GRAVITY * H
+    f.y += f.vy * H
+    if (f.y <= 0) {
+      f.y = 0
+      f.vy = 0
+    }
+  }
+
+  // the floor is round
+  const r = Math.hypot(f.x, f.z)
+  if (r > ARENA_R - BODY_R) {
+    const s = (ARENA_R - BODY_R) / r
+    f.x *= s
+    f.z *= s
   }
 }
 
-const distToSegment = (p, a, b) => {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const len2 = dx * dx + dy * dy || 1
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
-  const cx = a.x + dx * t
-  const cy = a.y + dy * t
-  return Math.hypot(p.x - cx, p.y - cy)
-}
+const inFront = (f, other) => Math.abs(wrap(angleTo(f, other) - f.facing)) < Math.PI / 3
 
-const landsOn = (strike, target) => {
-  const head = target.points.head
-  if (Math.hypot(strike.x - head.x, strike.y - head.y) < STRIKE_R + HEAD_R) return true
-  return distToSegment(strike, target.points.neck, target.points.hip) < STRIKE_R + TORSO_R
-}
+const tryHit = (world, f, who, other, events) => {
+  const move = MOVES[f.move]
+  if (f.hitDone || other.state === 'ko') return
+  const inActive = f.t >= move.windup && f.t < move.windup + move.active
+  if (!inActive) return
+  if (other.state === 'down' || other.state === 'getup') return
+  if (dist(f, other) > move.reach) return
+  if (!inFront(f, other)) return
+  // airborne targets can still be hit (juggles), but a low sweep can't reach them
+  if (move.low && other.y > 0.3) return
+  f.hitDone = true
 
-const resolveHit = (world, attacker, by, defender, events) => {
-  const move = MOVES[attacker.move]
-  attacker.hitDone = true
-  // blocking only counts if they face the attacker (they always do, auto-face) and aren't mid-swing
-  const blocked = defender.state === 'block'
-  const dmg = blocked ? move.damage * BLOCK_DMG : move.damage
-  defender.hp = Math.max(0, defender.hp - dmg)
-  shove(defender, move.shove, attacker.facing, blocked ? BLOCK_PUSH : 1)
-  events.push({ type: 'hit', by, move: attacker.move, blocked })
-  if (!blocked) {
-    setState(defender, 'hitstun')
-    defender.stun = move.stun
-    defender.control = STUN_CONTROL
+  if (other.state === 'dodge' && other.t >= DODGE.iStart && other.t <= DODGE.iEnd) {
+    events.push({ type: 'dodged', who: 1 - who })
+    return
   }
-  attacker.combo.hits += 1
-  attacker.combo.timer = COMBO_WINDOW
-  if (defender.hp <= 0) {
-    setState(defender, 'ko')
+
+  const blocked = other.state === 'block' && inFront(other, f)
+  const dir = { x: Math.cos(f.facing), z: Math.sin(f.facing) }
+  const spot = { x: other.x, y: 1.35 + other.y, z: other.z }
+  world.hitstop = Math.max(world.hitstop, blocked ? move.hitstop * 0.5 : move.hitstop)
+
+  if (blocked) {
+    other.guard -= move.guard
+    other.sinceBlock = 0
+    other.pushX += dir.x * BLOCK_PUSH
+    other.pushZ += dir.z * BLOCK_PUSH
+    events.push({ type: 'hit', by: who, move: f.move, reaction: 'block', blocked: true, ...spot })
+    if (other.guard <= 0) {
+      other.guard = 0
+      setState(other, 'stagger', { dur: STAGGER_S })
+      events.push({ type: 'guardBreak', who: 1 - who })
+    } else {
+      setState(other, 'hit', { reaction: 'block', dur: BLOCKSTUN })
+    }
+    return
+  }
+
+  const reaction = REACTIONS[move.reaction]
+  other.hp = Math.max(0, other.hp - move.damage)
+  other.pushX += dir.x * reaction.push
+  other.pushZ += dir.z * reaction.push
+  if (reaction.up) other.vy = reaction.up
+  f.combo.hits += 1
+  f.combo.timer = COMBO_WINDOW
+  world.shake = Math.max(world.shake, move.damage / 40)
+  events.push({ type: 'hit', by: who, move: f.move, reaction: move.reaction, blocked: false, ...spot })
+
+  if (other.hp <= 0) {
+    setState(other, 'ko')
     world.phase = 'over'
-    world.winner = by
-    events.push({ type: 'ko', who: 1 - by })
-    // the finisher plays right on the KO
-    events.push({ type: 'comboEnd', by, hits: attacker.combo.hits })
-    attacker.combo = { hits: 0, timer: 0 }
+    world.winner = who
+    events.push({ type: 'ko', who: 1 - who })
+    events.push({ type: 'comboEnd', by: who, hits: f.combo.hits })
+    f.combo = { hits: 0, timer: 0 }
+    return
+  }
+  if (move.reaction === 'knockdown') {
+    setState(other, 'down', { dur: DOWN_S })
+    events.push({ type: 'down', who: 1 - who })
+  } else {
+    setState(other, 'hit', { reaction: move.reaction, dur: reaction.stun })
   }
 }
 
-const integrate = (f) => {
-  const control = controlOf(f)
-  const pose = poseOf(f)
-  const hip = f.points.hip
-  // standing: the hip floats at standing height and the pose pulls every point to its spot
-  if (control > 0) {
-    const targetY = GROUND - STAND
-    // the hip is pinned to the anchor while in control, so swings can't walk the body around
-    hip.x += (f.x - hip.x) * control
-    hip.y += (targetY - hip.y) * 0.18 * control
-    for (const [name, [dx, dy]] of Object.entries(pose)) {
-      const p = f.points[name]
-      const tx = hip.x + dx * f.facing
-      const ty = hip.y + dy
-      p.x += (tx - p.x) * 0.22 * control
-      p.y += (ty - p.y) * 0.22 * control
-    }
+const advanceState = (f, who, events) => {
+  f.t += H
+  if (f.state === 'attack') {
+    const move = MOVES[f.move]
+    const cancelAt = move.windup + move.active + move.cancel
+    if (f.buffered && f.t >= cancelAt) startMove(f, nextMove(f, f.buffered))
+    else if (f.t >= f.dur) setState(f, 'idle')
+    return
   }
-  for (const p of Object.values(f.points)) {
-    const vx = (p.x - p.px) * DAMPING
-    const vy = (p.y - p.py) * DAMPING
-    p.px = p.x
-    p.py = p.y
-    p.x += vx
-    // gravity bites harder the less control there is, so a standing fighter doesn't sag
-    p.y += vy + GRAVITY * H * H * (1 - control * 0.85)
+  if (f.state === 'dodge' && f.t >= f.dur) {
+    if (f.buffered) startMove(f, nextMove(f, f.buffered))
+    else setState(f, 'idle')
+    return
   }
-  for (let i = 0; i < ITERATIONS; i += 1) {
-    for (const [a, b, len] of BONES) {
-      const pa = f.points[a]
-      const pb = f.points[b]
-      const dx = pb.x - pa.x
-      const dy = pb.y - pa.y
-      const d = Math.hypot(dx, dy) || 0.0001
-      const diff = (d - len) / d / 2
-      pa.x += dx * diff
-      pa.y += dy * diff
-      pb.x -= dx * diff
-      pb.y -= dy * diff
-    }
-    for (const p of Object.values(f.points)) {
-      if (p.y > GROUND) {
-        // floor: stop, and lose most sideways speed (friction)
-        p.y = GROUND
-        p.px = p.x + (p.x - p.px) * 0.4
+  if (f.state === 'hit') {
+    if (f.reaction === 'launch') {
+      // a launch lasts until you land, then it's a knockdown
+      if (f.t >= f.dur && f.y <= 0 && f.vy <= 0) {
+        setState(f, 'down', { dur: DOWN_S })
+        events.push({ type: 'down', who })
       }
-      if (p.x < WALL) p.x = WALL
-      if (p.x > WIDTH - WALL) p.x = WIDTH - WALL
+    } else if (f.t >= f.dur) {
+      setState(f, 'idle')
     }
+    return
   }
-  // knocked around: the anchor follows the body, so it stands back up wherever it landed
-  if (control < 0.5) f.x = hip.x
+  if (f.state === 'down' && f.t >= f.dur) {
+    setState(f, 'getup', { dur: GETUP_S })
+    return
+  }
+  if ((f.state === 'getup' || f.state === 'stagger') && f.t >= f.dur) {
+    if (f.state === 'stagger') f.guard = GUARD_AFTER_BREAK
+    setState(f, 'idle')
+  }
 }
 
 const tick = (world, inputs, events) => {
-  const [a, b] = world.fighters
   const fighting = world.phase === 'fight'
+  const [a, b] = world.fighters
+
+  if (world.hitstop > 0) {
+    // frozen: only the presses get remembered
+    world.hitstop -= H
+    if (fighting) {
+      world.fighters.forEach((f, i) => {
+        const input = inputs[i] ?? {}
+        const button = input.light ? 'L' : input.heavy ? 'H' : null
+        if (button && f.state === 'attack') f.buffered = button
+      })
+    }
+    return
+  }
 
   world.fighters.forEach((f, i) => {
     const other = world.fighters[1 - i]
-    f.t += H
-    // always square up to the opponent, except mid-swing or while flopping
-    if (f.state !== 'attack' && f.state !== 'hitstun' && f.state !== 'ko') f.facing = other.points.hip.x >= f.points.hip.x ? 1 : -1
+    const input = inputs[i] ?? { mx: 0, mz: 0 }
+    if (fighting) applyInput(f, input, events, i)
+    advanceState(f, i, events)
+    if (f.state === 'attack' && fighting) tryHit(world, f, i, other, events)
+    moveFighter(f, other, input)
 
-    if (f.state === 'hitstun') {
-      f.stun -= H
-      if (f.stun <= 0) {
-        setState(f, 'idle')
-        f.control = STUN_CONTROL
-      }
-    } else if (f.state !== 'ko' && f.control < 1) {
-      f.control = Math.min(1, f.control + H / RECOVER_S)
+    // the string forgets itself after a moment of nothing
+    if (f.state === 'attack' || f.state === 'dodge') f.chainIdle = 0
+    else {
+      f.chainIdle += H
+      if (f.chainIdle > CHAIN_RESET) f.chain = ''
     }
 
-    if (fighting) applyInput(f, inputs[i] ?? {}, H)
-
-    if (f.state === 'attack') {
-      const move = MOVES[f.move]
-      const inHit = f.t >= move.windup && f.t < move.windup + move.hit
-      if (inHit && !f.hitDone && fighting && other.state !== 'ko' && landsOn(f.points[move.strike], other)) {
-        resolveHit(world, f, i, other, events)
-      }
-      if (f.t >= moveLength(move)) setState(f, 'idle')
-    }
+    // guard comes back when you're not leaning on it
+    f.sinceBlock += H
+    if (f.state !== 'block' && f.state !== 'stagger' && f.sinceBlock > REGEN_DELAY) f.guard = Math.min(MAX_GUARD, f.guard + GUARD_REGEN * H)
 
     // combo clock
     if (f.combo.timer > 0) {
@@ -325,16 +402,19 @@ const tick = (world, inputs, events) => {
   })
 
   // don't stand inside each other
-  const gap = b.points.hip.x - a.points.hip.x
-  if (Math.abs(gap) < MIN_GAP && a.state !== 'ko' && b.state !== 'ko') {
-    const push = (MIN_GAP - Math.abs(gap)) / 2 * Math.sign(gap || 1)
-    a.x -= push
-    b.x += push
-    a.points.hip.x -= push
-    b.points.hip.x += push
+  const d = dist(a, b)
+  const floored = (f) => f.state === 'ko' || f.state === 'down'
+  if (d < MIN_GAP && !floored(a) && !floored(b)) {
+    const nx = d > 0.001 ? (b.x - a.x) / d : 1
+    const nz = d > 0.001 ? (b.z - a.z) / d : 0
+    const push = (MIN_GAP - d) / 2
+    a.x -= nx * push
+    a.z -= nz * push
+    b.x += nx * push
+    b.z += nz * push
   }
 
-  world.fighters.forEach(integrate)
+  world.shake *= Math.exp(-H * 9)
   world.time += H
 }
 
@@ -345,8 +425,22 @@ export const step = (world, inputs, dt) => {
   while (world.acc >= H) {
     tick(world, inputs, events)
     world.acc -= H
-    // attack presses are one-shot: only the first substep sees them
-    inputs = inputs.map((input) => ({ ...input, attack: null }))
+    // presses are one-shot: only the first substep sees them
+    inputs = inputs.map((input) => ({ ...input, light: false, heavy: false, dodge: false }))
   }
   return events
+}
+
+// what the renderer needs to pose a fighter: the animation name and how far through it we are (0–1),
+// plus, for moves, the phase boundaries as fractions (end of windup, end of active)
+export const animOf = (f) => {
+  if (f.state === 'attack') {
+    const move = MOVES[f.move]
+    const len = moveLength(move)
+    return { anim: f.move, k: Math.min(1, f.t / len), phases: [move.windup / len, (move.windup + move.active) / len] }
+  }
+  if (f.state === 'hit') return { anim: f.reaction === 'block' ? 'blockhit' : `hit_${f.reaction}`, k: Math.min(1, f.t / f.dur) }
+  if (f.state === 'dodge') return { anim: 'dodge', k: Math.min(1, f.t / DODGE.time) }
+  if (f.dur) return { anim: f.state, k: Math.min(1, f.t / f.dur) }
+  return { anim: f.state, k: f.t }
 }

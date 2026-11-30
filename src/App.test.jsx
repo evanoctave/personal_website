@@ -273,16 +273,16 @@ describe('site', () => {
     expect(played()).toHaveLength(1)
   })
 
-  it('hides /fight behind the typed word, claims its keys, and plays hit sounds', () => {
+  it('hides /fight behind the typed word and claims its keys', () => {
     const played = spyAudio()
-    vi.stubGlobal('requestAnimationFrame', vi.fn())
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
     renderAt('/home')
     ;[...'fight'].forEach((key) => fireEvent.keyDown(window, { key }))
     expect(document.title).toBe('Fight | Evan Octave')
     expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('fight')
-    expect(screen.getByRole('img', { name: 'Stick figure fight' })).toBeInTheDocument()
-    // the fight owns I (hook for P2): the site must not invert
+    expect(screen.getByRole('img', { name: 'Fight arena' })).toBeInTheDocument()
+    // jsdom has no WebGL: the page says so instead of a blank box
+    expect(screen.getByText(/needs WebGL/)).toBeInTheDocument()
+    // the fight owns I (P2 heavy): the site must not invert
     fireEvent.keyDown(window, { key: 'i' })
     expect(document.documentElement.dataset.fxInverted).toBe('false')
     // ...but a key it doesn't own still does its usual thing
@@ -293,8 +293,6 @@ describe('site', () => {
 
   it('lists fight next to binarytree as a hidden page in the terminal', async () => {
     const user = userEvent.setup()
-    vi.stubGlobal('requestAnimationFrame', vi.fn())
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
     renderAt('/home')
     fireEvent.keyDown(window, { key: '/' })
     const input = screen.getByRole('textbox')

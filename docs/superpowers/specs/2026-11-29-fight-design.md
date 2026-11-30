@@ -1,11 +1,13 @@
-# /fight — stick figure 1v1 — design
+# /fight — 3D 1v1 — design
 
-Date: 2026-11-29. Follows the meme sound effects spec (2026-11-29-meme-sfx-design.md).
+Date: 2026-11-29, rewritten 2026-11-30 (the first cut was 2D canvas stick figures; the movement and
+animation weren't good enough, so it became 3D, SIFU-style). Follows the meme sound effects spec (2026-11-29-meme-sfx-design.md).
 
 ## Goal
 
-A hidden page where two stick figures fight, SIFU-style combos, 2D ragdoll physics. Every landed
-hit plays a random sound from the soundboard. When a combo ends, a Fortnite flint-knock or heavy
+A hidden page where two fighters go at it in 3D, SIFU-style: light/heavy strings, dodges with
+i-frames, a guard meter that breaks, hitstop, launches and knockdowns, a third-person camera. Every
+landed hit plays a random sound from the soundboard. When a combo ends, a Fortnite flint-knock or heavy
 sniper shot plays, plus the horse whinny. Two players on one keyboard, or one player vs a CPU.
 
 ## Reaching it
@@ -18,17 +20,20 @@ sniper shot plays, plus the horse whinny. Two players on one keyboard, or one pl
 
 | action | P1 | P2 |
 |---|---|---|
-| move | A / D | ← / → |
-| block | S (hold) | ↓ (hold) |
-| jab | Q | U |
-| hook | W | I |
-| uppercut | E | O |
-| kick | R | P |
+| move (camera-relative, 8-way) | W A S D | ↑ ← ↓ → |
+| light | Q | U |
+| heavy | E | I |
+| block (hold) | R | O |
+| dodge | F | P |
 | start / rematch | Enter | Enter |
 
-Mode buttons on the page: **2 players** / **vs CPU**. Default 2 players. In CPU mode P2 is driven by
-`ai.js`: walks toward P1, attacks when in range on a cooldown, blocks a hit some of the time, backs
-off after taking a combo.
+Strings: `L` jab · `L L` cross · `L L L` hook (knockback) · `L L H` uppercut (launch → knockdown) ·
+`H` kick · `H H` roundhouse (knockdown) · `L H` sweep (low knockdown). The next press is buffered
+during a swing and fires at the move's cancel point; a string forgets itself after 0.35 s of nothing.
+
+Mode buttons on the page: **2 players** / **vs CPU**. In CPU mode P2 is driven by `ai.js`: closes in
+with some circling, throws strings on a cooldown, blocks or dodges some swings it sees, backs off after
+a knockdown.
 
 While the page is mounted its key handler runs in the capture phase and sets `event.fxClaimed` for
 game keys; FxProvider's handler returns early when that flag is set, so I/T/G/X, 1–5 and typed words
@@ -36,53 +41,68 @@ don't fire mid-fight. `/`, `` ` ``, `?`, Esc and 67 still work.
 
 ## Simulation (`src/components/fight/engine.js`, pure, no DOM)
 
-- Fixed step (1/120 s, several substeps per frame). World: ground line, left/right walls.
-- A fighter is 11 verlet points (head, neck, hip, L/R elbow, hand, knee, foot) joined by distance
-  constraints, plus an angle-ish constraint keeping the torso roughly upright while standing.
-- **Poses**: a table of target offsets (relative to hip, facing right; mirrored for left) for `idle`,
-  `walk` (2 frames), `block`, and each move's `windup` / `hit` / `recover` frames. Points are pulled
-  toward targets with a spring whose strength is the fighter's `control` (1 = standing, 0 = ragdoll).
-- **Fighter state**: `idle | walk | attack | hitstun | block | ko`. `attack` carries move id + frame
-  timer. Moves: jab (fast, short, low damage), hook (slower, spin, knockback sideways), uppercut
-  (launches up), kick (long reach, big push). Chaining: starting a new move inside the previous move's
-  recover frames is allowed (cancel window), so jab-jab-hook and kick-uppercut flow.
-- **Hits**: during a move's `hit` frames the striking hand/foot is a circle (radius ~14) tested against
-  the opponent's head circle and torso segment. One hit per move. On hit: damage to hp, impulse on the
-  nearest points (direction by move), `control` drops to ~0.15 for the hitstun time and ramps back.
-  Blocking (facing the attacker, holding block): damage ×0.2, impulse ×0.3, no hitstun, tiny pushback.
-- **Combo**: per attacker, `comboHits` and `comboTimer`. A landed hit sets timer = 0.9 s and increments.
-  Timer reaching 0 with `comboHits ≥ 2` emits `comboEnd` and resets. KO ends the combo immediately.
-- **KO**: hp ≤ 0 → state `ko`, control 0 forever, body falls and tumbles. Round over; Enter resets both.
-- **Events** (array drained each frame): `{ type: 'hit', by, move, blocked }`, `{ type: 'comboEnd', by, hits }`,
-  `{ type: 'ko', who }`. The page turns these into sounds and pops.
+- Metres and seconds. x/z is the floor (a disc, radius 5), y is up. Fixed step 1/120 s.
+- A fighter: position, velocity, a decaying push, facing (lock-on: always turns toward the other),
+  hp 100, guard 100, state `idle | walk | block | attack | dodge | hit | down | getup | stagger | ko`,
+  the current string, a buffered press.
+- **Movement**: acceleration toward the wanted velocity (3 m/s forward, slower backwards and while
+  blocking), 8-way. The page turns WASD into world directions with the camera's floor basis.
+- **Attacks**: a move has windup / active / recover times, a cancel point, damage, guard damage,
+  reach, a lunge (steps toward the other during the windup, never inside them), a reaction and a
+  hitstop. A hit connects if, during the active window, the other is within reach and in front,
+  not down/getting up, not inside a dodge's i-frames. One hit per move.
+- **Reactions**: light / heavy (stun + shove), knockback (long shove), launch (vertical velocity,
+  gravity, lands into a knockdown), knockdown (straight to the floor). Down 0.9 s, get up 0.55 s;
+  floored bodies can't be hit.
+- **Block**: no damage, guard drops by the move's guard damage, short block stun, small shove. Guard
+  at 0 → stagger 1.4 s (wide open), then guard refills to 55. Guard regenerates after 0.7 s without
+  blocking.
+- **Dodge**: 2.1 m dash in the held direction (backwards if none), i-frames from 0.03 to 0.23 s,
+  cancelable into an attack late. Dodging an attack emits `dodged`.
+- **Hitstop**: on contact the whole sim freezes for the move's hitstop (half if blocked); presses
+  during it are still buffered. `world.shake` rises with damage and decays; the camera reads it.
+- **Combo**: per attacker, hits landed within 1.0 s of each other. The window closing with ≥2 hits
+  emits `comboEnd`; a KO emits it immediately.
+- **Events**: `hit` (with the contact point), `guardBreak`, `dodge`, `dodged`, `down`, `comboEnd`, `ko`.
+- `animOf(fighter)` tells the renderer which clip to play and how far along it is (plus the move's
+  phase boundaries), so the renderer never reads timers itself.
 
 ## Sounds (page)
 
 - `hit` (not blocked) → random id from `HIT_SOUNDS` (boom, pipe, bruh, oof, augh, fahh, bong, fart,
-  grenade, sus, eating, boowomp, wilhelm, yippee, xperror, sigma, fortnite). Blocked → `boowomp`.
-- `comboEnd` → one of `flintknock` / `heavysniper`, and `horse`.
-- `ko` → `ohno`.
-- `flintknock` and `heavysniper` join `SFX` (words `flint`, `sniper`) so they're on the soundboard.
-- All through `playSfx`, so M / mute applies. First hit finds the `noise` egg via FxProvider `sound`?
-  No: hits call `playSfx` directly (no popup, no shake); the page calls `findEgg('fight')` on mount.
+  grenade, sus, eating, boowomp, wilhelm, yippee, xperror, fortnite). Blocked → `boowomp`.
+- `guardBreak` → `pipe`. `down` → `augh`. `comboEnd` → one of `flintknock` / `heavysniper`, and `horse`.
+  `ko` → `ohno`.
+- `flintknock` and `heavysniper` are in `SFX` (words `flint`, `sniper`) so they're on the soundboard.
+- All through `playSfx`, so M / mute applies. The page calls `findEgg('fight')` on mount.
 
-## Drawing (`draw.js`)
+## 3D (`scene.js`, three.js, loaded lazily, WebGL only)
 
-Canvas 2D, colors from `--fg` / `--bg` / `--muted` / `--line` (re-read when invert changes). Stick
-figures as round-capped strokes, head as circle. HP bars top left/right, combo counter near the attacker
-("3 HIT"), hit sparks (short-lived rings) at impact, "K.O." in big serif when it ends, hint text
-("Enter to start · Q W E R / U I O P") when idle. Canvas sized to its container, 16:9-ish, max ~900 px.
+- Two figures built from capsules on an Object3D skeleton (hips → chest → neck/head, two arms, two
+  legs, a nose). P1 in `--fg`, P2 in `--muted`. Shadows from one key light, a rim light, hemisphere fill.
+  A round mat in `--ph` with rings in `--line`. Background and fog in `--bg`. Colors re-read on invert.
+- **Posing**: a pose is a flat set of joint angles. Each attack has key poses at start / end of windup
+  / contact / end; other states have their own clips (hit reactions, launch, down, get-up, KO fall,
+  stagger wobble, dodge roll). Walk and idle are procedural (leg/arm swing from the walk phase and the
+  movement direction; breathing). Joint angles ease toward the target each frame (frozen in hitstop).
+- **Camera**: side-on to the pair, distance from their gap, low and close; smoothed; never flips
+  sides; shakes with `world.shake`. Its floor basis feeds the page's WASD mapping.
+- **Bursts**: a ring that grows and fades at each contact; a flat one on the floor on a knockdown.
+- HUD (hp bar, thin guard bar, names, combo counter, "press enter" / "K.O.", the move's name flashing
+  on a hit) is HTML over the canvas, updated straight from the loop. No WebGL → a note instead.
 
 ## Files
 
-- `src/components/fight/engine.js`, `engine.test.js` — sim + tests (hit lands, block halves, combo end
-  event timing, KO ragdolls, walls).
+- `src/components/fight/engine.js`, `engine.test.js` — sim + tests (walk/strafe/arena, jab lands and
+  whiffs, L L L and L L H and H H strings, floored bodies are safe, block + guard break, dodge i-frames,
+  hitstop, combo window, KO, animOf).
 - `src/components/fight/ai.js` — CPU input from world state.
-- `src/components/fight/draw.js` — render.
-- `src/pages/FightPage.jsx` — canvas, loop, keys, mode buttons, sounds, egg.
-- Edits: `App.jsx` route, `SiteShell.jsx` title, `Terminal.jsx` HIDDEN, `FxProvider.jsx` (egg, `fight`
-  word, `fxClaimed`), `sfx.js` (two sounds), `site.css` `.fight`.
+- `src/components/fight/scene.js` — three.js renderer.
+- `src/pages/FightPage.jsx` — stage, loop, keys, mode buttons, sounds, HUD, egg.
+- Edits: `App.jsx` route, `SiteShell.jsx` title, `PageWarp.jsx` label, `Terminal.jsx` HIDDEN,
+  `FxProvider.jsx` (egg, `fight` word, `fxClaimed`), `sfx.js` (two sounds), `site.css` `.fight`.
 
 ## Not doing
 
-No touch controls (desktop keyboard thing; phone shows a note). No online. No sprites. No audio sprite.
+No touch controls (desktop keyboard thing; phone shows a note). No online. No imported rigs or
+motion capture; all poses are hand-set numbers. No parry.

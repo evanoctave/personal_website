@@ -10,7 +10,7 @@ existing fx actions, a hidden soundboard panel, and terminal commands. Same spir
 
 ## Assets
 
-Twenty short clips pulled from public YouTube sound-effect uploads with yt-dlp, then
+Nineteen short clips (a twentieth, "erm what the sigma", was cut later) pulled from public YouTube sound-effect uploads with yt-dlp, then
 trimmed (leading silence removed, capped at 5–7 s), loudness-normalised (-14 LUFS, -1.5 dBTP),
 faded out, and encoded as mono 96 kbps mp3 in `public/sfx/`. ~770 KB total.
 Source video ids are recorded in `src/fx/sfx.js` next to each entry.
@@ -28,7 +28,6 @@ Source video ids are recorded in `src/fx/sfx.js` next to each entry.
 | bong | Taco Bell bong | umqA5IMx_2I |
 | xperror | Windows XP error | 0lhhrUuw2N8 |
 | yippee | Yippee (tbh creature) | d1NjkYjRn34 |
-| sigma | erm what the sigma | kbxM2BuROpM |
 | violin | sad violin | 7ODcC5z6Ca0 |
 | ohno | oh no no no laugh | MHfiNSsqOF0 |
 | augh | AUGHHH | gft2w1d6gZE |
@@ -50,7 +49,7 @@ Source video ids are recorded in `src/fx/sfx.js` next to each entry.
 - `FxProvider.jsx` — typed words from the catalog trigger `playSfx` + a popup (first one finds the
   `noise` egg); `M` toggles mute; `X` shockwave plays `boom`; god mode plays `yippee`.
 - `Terminal.jsx` — `sounds`, `play <name>`, `mute` commands; `rm` plays `xperror`,
-  `sudo` plays `sigma`.
+  `sudo` is quiet.
 - `NotFoundPage.jsx` plays `violin`; `SiteShell.jsx` logo egg plays `bruh`.
 - `Overlays.jsx` — `M` in the shortcuts list; renders `<Soundboard />`.
 

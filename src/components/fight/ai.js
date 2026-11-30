@@ -1,65 +1,98 @@
-// The CPU for /fight's "vs CPU" mode: turns the world into an input for fighter `me` each frame.
-// Walks in, swings on a cooldown when in reach, sometimes blocks when the other one swings, backs off
-// for a moment after eating a hit. State it needs between frames lives on fighter.ai (engine.js).
+// The CPU for /fight's "vs CPU" mode: an input for fighter `me` each frame, from the world alone.
+// Closes in, circles a bit, throws short strings (L L L, L L H, H H, L H), blocks or dodges some of
+// what it sees coming, backs off for a beat after eating a combo. Its memory lives on fighter.ai.
 import { MOVES } from './engine.js'
 
-// KNOB: how close it wants to be (px between hips), seconds between swings (min–max), chance it blocks
-// a swing it sees coming, how long it backs off after being hit (s), move weights
-const REACH = 58
-const COOL_MIN = 0.35
-const COOL_MAX = 0.9
-const BLOCK_CHANCE = 0.4
-const RETREAT_S = 0.45
-const WEIGHTS = { jab: 5, hook: 2, uppercut: 2, kick: 3 }
+// KNOB: distance it likes (m), seconds between strings (min–max), chance per second it answers a swing
+// with a block / a dodge, how long it retreats after being knocked down (s), the strings it throws
+const REACH = 1.05
+const COOL = [0.5, 1.2]
+const BLOCK_RATE = 5
+const DODGE_RATE = 2
+const RETREAT_S = 0.6
+const STRINGS = [['L', 'L', 'L'], ['L', 'L', 'H'], ['H', 'H'], ['L', 'H'], ['L', 'L'], ['H']]
+// KNOB: how often it changes circling direction (s) and how much it strafes vs walks in
+const STRAFE_EVERY = 1.4
+const STRAFE = 0.55
 
-const pick = (rng) => {
-  const total = Object.values(WEIGHTS).reduce((sum, w) => sum + w, 0)
-  let roll = rng() * total
-  for (const [move, w] of Object.entries(WEIGHTS)) {
-    roll -= w
-    if (roll <= 0) return move
-  }
-  return 'jab'
-}
+const between = (rng, [lo, hi]) => lo + rng() * (hi - lo)
 
 export const cpuInput = (world, me = 1, dt = 1 / 60, rng = Math.random) => {
   const f = world.fighters[me]
   const other = world.fighters[1 - me]
-  const input = { left: false, right: false, block: false, attack: null }
+  const input = { mx: 0, mz: 0, light: false, heavy: false, block: false, dodge: false }
   if (world.phase !== 'fight' || f.state === 'ko' || other.state === 'ko') return input
 
   const ai = f.ai
   ai.cool = Math.max(0, ai.cool - dt)
-  if (f.state === 'hitstun') ai.retreat = RETREAT_S
   ai.retreat = Math.max(0, ai.retreat - dt)
+  ai.strafe -= dt
+  if (ai.strafe <= 0) {
+    ai.strafe = STRAFE_EVERY * (0.6 + rng() * 0.8)
+    ai.side = rng() < 0.5 ? -1 : 1
+  }
+  if (f.state === 'down') ai.retreat = RETREAT_S
 
-  const gap = other.points.hip.x - f.points.hip.x
-  const toward = Math.sign(gap) || 1
-  const dist = Math.abs(gap)
+  const dx = other.x - f.x
+  const dz = other.z - f.z
+  const d = Math.hypot(dx, dz) || 0.001
+  const tx = dx / d
+  const tz = dz / d
+  // a sideways unit vector for circling
+  const sx = -tz * ai.side
+  const sz = tx * ai.side
+
+  // mid-string: keep feeding the next press at the right moment
+  if (f.state === 'attack' && ai.plan.length) {
+    const move = MOVES[f.move]
+    if (f.t >= move.windup + move.active && !f.buffered) {
+      const next = ai.plan.shift()
+      if (next === 'L') input.light = true
+      else input.heavy = true
+    }
+    return input
+  }
+  if (f.state !== 'attack') ai.plan = []
 
   if (ai.retreat > 0) {
-    // back away, guard up
-    if (toward > 0) input.left = true
-    else input.right = true
-    input.block = dist < REACH + 20 && rng() < 0.5
+    input.mx = -tx
+    input.mz = -tz
+    input.block = d < REACH + 0.4
     return input
   }
 
-  const otherSwinging = other.state === 'attack' && MOVES[other.move] && other.t < MOVES[other.move].windup + MOVES[other.move].hit
-  if (otherSwinging && dist < REACH + 30 && rng() < BLOCK_CHANCE * dt * 60) {
-    input.block = true
+  const theirSwing = other.state === 'attack' && other.t < MOVES[other.move].windup + MOVES[other.move].active
+  if (theirSwing && d < MOVES[other.move].reach + 0.3) {
+    if (rng() < DODGE_RATE * dt) {
+      input.dodge = true
+      input.mx = sx
+      input.mz = sz
+      return input
+    }
+    if (rng() < BLOCK_RATE * dt) {
+      input.block = true
+      return input
+    }
+  }
+
+  if (d > REACH) {
+    // walk in, with some circling so it isn't a straight line
+    input.mx = tx + sx * STRAFE
+    input.mz = tz + sz * STRAFE
     return input
   }
 
-  if (dist > REACH) {
-    if (toward > 0) input.right = true
-    else input.left = true
+  if (ai.cool <= 0 && (f.state === 'idle' || f.state === 'walk')) {
+    const string = STRINGS[Math.floor(rng() * STRINGS.length)]
+    ai.plan = string.slice(1)
+    if (string[0] === 'L') input.light = true
+    else input.heavy = true
+    ai.cool = between(rng, COOL)
     return input
   }
 
-  if (ai.cool <= 0) {
-    input.attack = pick(rng)
-    ai.cool = COOL_MIN + rng() * (COOL_MAX - COOL_MIN)
-  }
+  // in range, waiting: drift sideways
+  input.mx = sx * 0.6
+  input.mz = sz * 0.6
   return input
 }

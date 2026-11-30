@@ -1,49 +1,63 @@
-// /fight: two stick figures, one keyboard (or one player vs the CPU). SIFU-ish combos; every landed
-// hit plays a random meme sound from the soundboard (src/fx/sfx.js), and when a combo ends a Fortnite
-// flint-knock or heavy sniper shot plays with the horse whinny. hidden page: type "fight" anywhere, or
-// `ls -a` + `cd fight` in the terminal. visiting finds the 'fight' egg.
-// sim: components/fight/engine.js · cpu: ai.js · canvas: draw.js · styles: .fight in site.css
+// /fight: two fighters in 3D, one keyboard (or one player vs the CPU). SIFU-ish strings — light/heavy
+// chains, dodge with i-frames, a guard that breaks — on jointed figures. every landed hit plays a random
+// meme sound from the soundboard (src/fx/sfx.js); when a combo ends a Fortnite flint-knock or heavy
+// sniper shot plays with the horse whinny. hidden page: type "fight" anywhere, or `ls -a` + `cd fight`.
+// visiting finds the 'fight' egg.
+// sim: components/fight/engine.js · cpu: ai.js · 3D: scene.js (lazy, needs WebGL) · styles: .fight in site.css
 // design: docs/superpowers/specs/2026-11-29-fight-design.md
 import { useEffect, useRef, useState } from 'react'
 import { cpuInput } from '../components/fight/ai.js'
-import { SPARK_S, draw, readTheme } from '../components/fight/draw.js'
-import { HEIGHT, WIDTH, createWorld, startRound, step } from '../components/fight/engine.js'
+import { MAX_GUARD, MAX_HP, createWorld, startRound, step } from '../components/fight/engine.js'
 import { useFx } from '../fx/FxProvider.jsx'
 import { playSfx } from '../fx/sfx.js'
 
-// KNOB: the keys. event.key values (lowercase for letters). P1 left hand, P2 right hand
+// KNOB: the keys (event.key, lowercase). P1 left hand, P2 right hand on arrows + left hand on U I O P
 export const KEYS = [
-  { left: 'a', right: 'd', block: 's', jab: 'q', hook: 'w', uppercut: 'e', kick: 'r' },
-  { left: 'arrowleft', right: 'arrowright', block: 'arrowdown', jab: 'u', hook: 'i', uppercut: 'o', kick: 'p' },
+  { up: 'w', down: 's', left: 'a', right: 'd', light: 'q', heavy: 'e', block: 'r', dodge: 'f' },
+  { up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright', light: 'u', heavy: 'i', block: 'o', dodge: 'p' },
 ]
 const START_KEY = 'enter'
 const CLAIMED = new Set([START_KEY, ...KEYS.flatMap((map) => Object.values(map))])
 
-// KNOB: the sounds. a landed hit picks one of HIT_SOUNDS at random; a block plays BLOCK_SOUND; a combo
-// ending plays one of FINISHERS plus FINISHER_EXTRA; a KO plays KO_SOUND
-const HIT_SOUNDS = ['boom', 'pipe', 'bruh', 'oof', 'augh', 'fahh', 'bong', 'fart', 'grenade', 'sus', 'eating', 'boowomp', 'wilhelm', 'yippee', 'xperror', 'sigma', 'fortnite']
+// KNOB: the sounds. a landed hit picks one of HIT_SOUNDS at random; a block plays BLOCK_SOUND; a guard
+// break GUARD_BREAK; a knockdown adds DOWN_SOUND; a combo ending plays one of FINISHERS plus
+// FINISHER_EXTRA; a KO plays KO_SOUND
+const HIT_SOUNDS = ['boom', 'pipe', 'bruh', 'oof', 'augh', 'fahh', 'bong', 'fart', 'grenade', 'sus', 'eating', 'boowomp', 'wilhelm', 'yippee', 'xperror', 'fortnite']
 const BLOCK_SOUND = 'boowomp'
+const GUARD_BREAK = 'pipe'
+const DOWN_SOUND = 'augh'
 const FINISHERS = ['flintknock', 'heavysniper']
 const FINISHER_EXTRA = 'horse'
 const KO_SOUND = 'ohno'
-// KNOB: what the pop over a hit says, per move
-const HIT_TEXT = { jab: 'jab', hook: 'HOOK', uppercut: 'UPPER', kick: 'KICK' }
-// KNOB: the names over the hp bars
+// KNOB: the names over the bars
 const NAMES = { pvp: ['P1', 'P2'], cpu: ['YOU', 'CPU'] }
+// KNOB: what the move is called in the hit flash
+const MOVE_TEXT = { jab: 'jab', cross: 'cross', hook: 'HOOK', uppercut: 'UPPERCUT', kick: 'kick', roundhouse: 'ROUNDHOUSE', sweep: 'sweep' }
 
 const random = (list) => list[Math.floor(Math.random() * list.length)]
 
+const canWebGL = () => {
+  try {
+    const c = document.createElement('canvas')
+    return Boolean(c.getContext('webgl2') || c.getContext('webgl'))
+  } catch {
+    return false
+  }
+}
+
 export default function FightPage() {
   const { findEgg, toast } = useFx()
-  const canvasRef = useRef(null)
-  const worldRef = useRef(null)
+  const stageRef = useRef(null)
+  const worldRef = useRef(createWorld())
   const held = useRef(new Set())
-  const queued = useRef([null, null])
-  const sparks = useRef([])
+  const pressed = useRef([{}, {}])
   const modeRef = useRef('pvp')
+  const hud = useRef({})
   const [mode, setMode] = useState('pvp') // pvp | cpu
   const [phase, setPhase] = useState('ready')
   const [tally, setTally] = useState([0, 0])
+  const [gl, setGl] = useState('loading') // loading | on | off
+  const [flash, setFlash] = useState(null)
 
   useEffect(() => { findEgg('fight') }, [findEgg])
   useEffect(() => { modeRef.current = mode }, [mode])
@@ -60,16 +74,16 @@ export default function FightPage() {
       if (event.repeat) return
       const world = worldRef.current
       if (key === START_KEY) {
-        if (world && world.phase !== 'fight') {
+        if (world.phase !== 'fight') {
           startRound(world)
-          sparks.current = []
           setPhase('fight')
+          setFlash(null)
         }
         return
       }
       held.current.add(key)
       KEYS.forEach((map, i) => {
-        for (const move of ['jab', 'hook', 'uppercut', 'kick']) if (map[move] === key) queued.current[i] = move
+        for (const action of ['light', 'heavy', 'dodge']) if (map[action] === key) pressed.current[i][action] = true
       })
     }
     const onUp = (event) => {
@@ -88,93 +102,123 @@ export default function FightPage() {
     }
   }, [])
 
-  // the loop
+  // the 3D scene + loop
   useEffect(() => {
-    const canvas = canvasRef.current
-    const ctx = canvas?.getContext?.('2d')
-    const world = createWorld()
-    worldRef.current = world
-    if (!ctx) return undefined
-
-    let theme = readTheme()
-    const themeWatch = new MutationObserver(() => { theme = readTheme() })
-    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-fx-inverted'] })
-
-    // crisp on retina: the canvas is WIDTH×HEIGHT logical px, scaled to fit its box by CSS
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = WIDTH * dpr
-    canvas.height = HEIGHT * dpr
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-
-    const inputFor = (i) => {
-      const map = KEYS[i]
-      const keys = held.current
-      return { left: keys.has(map.left), right: keys.has(map.right), block: keys.has(map.block), attack: queued.current[i] }
+    const stage = stageRef.current
+    if (!stage || !canWebGL()) {
+      setGl('off')
+      return undefined
     }
-
-    let last = performance.now()
+    let live = true
     let frame = 0
-    const loop = (now) => {
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      const inputs = [inputFor(0), modeRef.current === 'cpu' ? cpuInput(world, 1, dt) : inputFor(1)]
-      queued.current = [null, null]
-      const events = step(world, inputs, dt)
-      for (const event of events) {
-        if (event.type === 'hit') {
-          const target = world.fighters[1 - event.by]
-          const strike = target.points.head
-          playSfx(event.blocked ? BLOCK_SOUND : random(HIT_SOUNDS))
-          sparks.current.push({ x: strike.x, y: strike.y, age: 0, text: event.blocked ? 'block' : HIT_TEXT[event.move] })
-        } else if (event.type === 'comboEnd') {
-          playSfx(random(FINISHERS))
-          playSfx(FINISHER_EXTRA)
-        } else if (event.type === 'ko') {
-          playSfx(KO_SOUND)
-          setPhase('over')
-          setTally((t) => { const next = [...t]; next[1 - event.who] += 1; return next })
+    let sceneApi = null
+    let flashTimer = 0
+    import('../components/fight/scene.js').then(({ createFightScene }) => {
+      if (!live) return
+      sceneApi = createFightScene(stage)
+      setGl('on')
+      const world = worldRef.current
+      const observer = new ResizeObserver(() => sceneApi.resize())
+      observer.observe(stage)
+      const themeWatch = new MutationObserver(() => sceneApi.setTheme())
+      themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-fx-inverted'] })
+
+      // WASD is relative to the camera: W walks away from the camera, D walks right on screen
+      const inputFor = (i) => {
+        const map = KEYS[i]
+        const keys = held.current
+        const { forward, right } = sceneApi.basis()
+        const f = (keys.has(map.up) ? 1 : 0) - (keys.has(map.down) ? 1 : 0)
+        const r = (keys.has(map.right) ? 1 : 0) - (keys.has(map.left) ? 1 : 0)
+        const taps = pressed.current[i]
+        return {
+          mx: forward.x * f + right.x * r,
+          mz: forward.z * f + right.z * r,
+          light: Boolean(taps.light),
+          heavy: Boolean(taps.heavy),
+          dodge: Boolean(taps.dodge),
+          block: keys.has(map.block),
         }
       }
-      sparks.current = sparks.current.filter((s) => (s.age += dt) < SPARK_S)
-      const names = NAMES[modeRef.current]
-      draw(ctx, world, theme, {
-        sparks: sparks.current,
-        names,
-        // KNOB: the text before the first round, and the key hint under it
-        readyText: 'press enter',
-        hint: modeRef.current === 'cpu' ? 'A D move · S block · Q W E R hit' : 'P1: A D S + Q W E R   ·   P2: ← → ↓ + U I O P',
-      })
+
+      let last = performance.now()
+      const loop = (now) => {
+        const dt = Math.min(0.05, (now - last) / 1000)
+        last = now
+        const inputs = [inputFor(0), modeRef.current === 'cpu' ? cpuInput(world, 1, dt) : inputFor(1)]
+        pressed.current = [{}, {}]
+        const events = step(world, inputs, dt)
+        for (const event of events) {
+          if (event.type === 'hit') {
+            playSfx(event.blocked ? BLOCK_SOUND : random(HIT_SOUNDS))
+            sceneApi.burst(event.x, event.y, event.z, event.blocked ? 0.5 : 0.6 + (event.reaction === 'light' ? 0 : 0.5))
+            if (!event.blocked) {
+              setFlash({ text: MOVE_TEXT[event.move], by: event.by, id: now })
+              window.clearTimeout(flashTimer)
+              flashTimer = window.setTimeout(() => setFlash(null), 500)
+            }
+          } else if (event.type === 'guardBreak') {
+            playSfx(GUARD_BREAK)
+            toast(`${NAMES[modeRef.current][event.who]}'s guard is gone`)
+          } else if (event.type === 'down') {
+            playSfx(DOWN_SOUND)
+            const f = world.fighters[event.who]
+            sceneApi.burst(f.x, 0, f.z, 1.4, true)
+          } else if (event.type === 'comboEnd') {
+            playSfx(random(FINISHERS))
+            playSfx(FINISHER_EXTRA)
+          } else if (event.type === 'ko') {
+            playSfx(KO_SOUND)
+            setPhase('over')
+            setTally((t) => { const next = [...t]; next[1 - event.who] += 1; return next })
+          }
+        }
+        // the bars, straight to the DOM (every frame; React would be too chatty)
+        world.fighters.forEach((f, i) => {
+          const h = hud.current
+          if (h[`hp${i}`]) h[`hp${i}`].style.transform = `scaleX(${f.hp / MAX_HP})`
+          if (h[`guard${i}`]) h[`guard${i}`].style.transform = `scaleX(${f.guard / MAX_GUARD})`
+          if (h[`combo${i}`]) h[`combo${i}`].textContent = f.combo.hits >= 2 ? `${f.combo.hits} HIT` : ''
+        })
+        sceneApi.render(world, dt)
+        frame = window.requestAnimationFrame(loop)
+      }
       frame = window.requestAnimationFrame(loop)
-    }
-    frame = window.requestAnimationFrame(loop)
+      sceneApi.cleanup = () => {
+        observer.disconnect()
+        themeWatch.disconnect()
+      }
+    }).catch(() => setGl('off'))
     return () => {
+      live = false
       window.cancelAnimationFrame(frame)
-      themeWatch.disconnect()
+      window.clearTimeout(flashTimer)
+      sceneApi?.cleanup?.()
+      sceneApi?.dispose?.()
     }
   }, [])
 
   const pickMode = (next) => {
     setMode(next)
     const world = worldRef.current
-    if (world && world.phase === 'fight') {
-      // switching mid-round restarts it
-      startRound(world)
-      sparks.current = []
-    }
+    if (world.phase === 'fight') startRound(world)
     setTally([0, 0])
     // KNOB: toast when switching modes
     toast(next === 'cpu' ? 'vs CPU. it hits back.' : 'two players, one keyboard.')
   }
 
   const names = NAMES[mode]
+  const world = worldRef.current
+  const ref = (key) => (el) => { hud.current[key] = el }
 
   return (
     <section className="page fight">
       {/* KNOB: page heading + intro line */}
       <h1>1v1</h1>
       <p className="fight-intro">
-        Stick figures, one keyboard. Every hit plays something from the soundboard; finish a combo and
-        it's a flint-knock or a heavy sniper, plus the horse. Type <kbd>M</kbd> if the noise gets old.
+        One keyboard, two fighters. Light and heavy chain into strings; dodge has i-frames; a guard
+        can break. Every hit plays something from the soundboard, and a finished combo is a flint-knock
+        or a heavy sniper, plus the horse. <kbd>M</kbd> mutes.
       </p>
       <div className="fight-bar">
         <div className="fight-modes" role="group" aria-label="Mode">
@@ -185,13 +229,42 @@ export default function FightPage() {
           {names[0]} {tally[0]} — {tally[1]} {names[1]}{phase === 'over' ? ' · K.O.' : ''}
         </p>
       </div>
-      <div className="fight-stage">
-        <canvas aria-label="Stick figure fight" ref={canvasRef} role="img" />
+      <div aria-label="Fight arena" className={`fight-stage${gl === 'on' ? ' is-on' : ''}`} ref={stageRef} role="img">
+        {gl === 'off' && <p className="fight-nogl">This one needs WebGL. Try a different browser, or hit the soundboard instead (type <kbd>sounds</kbd>).</p>}
+        {gl === 'on' && (
+          <div aria-hidden="true" className="fight-hud">
+            {[0, 1].map((i) => (
+              <div className={`fight-side fight-side--${i}`} key={i}>
+                <div className="fight-hp"><span ref={ref(`hp${i}`)} /></div>
+                <div className="fight-guard"><span ref={ref(`guard${i}`)} /></div>
+                <small>{names[i]}</small>
+                <strong className="fight-combo" ref={ref(`combo${i}`)} />
+              </div>
+            ))}
+            {phase !== 'fight' && (
+              <div className="fight-center">
+                {phase === 'over' ? (
+                  <>
+                    <em>K.O.</em>
+                    <small>{names[world.winner] ?? ''} wins · enter for a rematch</small>
+                  </>
+                ) : (
+                  <>
+                    <em>press enter</em>
+                    <small>{mode === 'cpu' ? 'W A S D move · Q light · E heavy · R block · F dodge' : 'P1: W A S D + Q E R F   ·   P2: arrows + U I O P'}</small>
+                  </>
+                )}
+              </div>
+            )}
+            {flash && <span className={`fight-flash fight-flash--${flash.by}`} key={flash.id}>{flash.text}</span>}
+          </div>
+        )}
       </div>
       <dl className="fight-keys">
-        <div><dt>{names[0]}</dt><dd><kbd>A</kbd><kbd>D</kbd> move · <kbd>S</kbd> block · <kbd>Q</kbd> jab · <kbd>W</kbd> hook · <kbd>E</kbd> uppercut · <kbd>R</kbd> kick</dd></div>
-        {mode === 'pvp' && <div><dt>{names[1]}</dt><dd><kbd>←</kbd><kbd>→</kbd> move · <kbd>↓</kbd> block · <kbd>U</kbd> jab · <kbd>I</kbd> hook · <kbd>O</kbd> uppercut · <kbd>P</kbd> kick</dd></div>}
-        <div><dt>both</dt><dd><kbd>Enter</kbd> start / rematch · chain moves in the recovery for combos · blocking takes a fifth</dd></div>
+        <div><dt>{names[0]}</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd> light · <kbd>E</kbd> heavy · <kbd>R</kbd> block · <kbd>F</kbd> dodge</dd></div>
+        {mode === 'pvp' && <div><dt>{names[1]}</dt><dd><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move · <kbd>U</kbd> light · <kbd>I</kbd> heavy · <kbd>O</kbd> block · <kbd>P</kbd> dodge</dd></div>}
+        <div><dt>strings</dt><dd>L L L hook · L L H uppercut (launch) · H H roundhouse (knockdown) · L H sweep (low) · press the next one during the swing</dd></div>
+        <div><dt>both</dt><dd><kbd>Enter</kbd> start / rematch · dodge through a swing to slip it · block eats the thin bar; empty it and you're open</dd></div>
       </dl>
       <p className="fight-touch">Keyboard only. Sorry, phone.</p>
     </section>

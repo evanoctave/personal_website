@@ -198,7 +198,6 @@ export default function Terminal({ inline = false }) {
       case 'sudo':
         findEgg('sudo')
         actions.invert()
-        sound('sigma', { quiet: true })
         return ['[sudo] password for guest: ********', 'access granted. please use your powers responsibly.', '(the admin panel is at /admin, obviously)']
       case 'rm':
         pulse('fx-wobble', 100)

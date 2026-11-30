@@ -19,7 +19,6 @@ export const SFX = {
   bong: { label: 'taco bell', words: ['bong', 'taco'], pop: 'bong', yt: 'umqA5IMx_2I' },
   xperror: { label: 'xp error', words: ['error', 'windows'], pop: '⚠', yt: '0lhhrUuw2N8' },
   yippee: { label: 'yippee', words: ['yippee', 'yipee'], pop: 'yippee', yt: 'd1NjkYjRn34' },
-  sigma: { label: 'what the sigma', words: ['sigma', 'erm'], pop: 'erm', yt: 'kbxM2BuROpM' },
   violin: { label: 'sad violin', words: ['violin', 'sad'], pop: ':(', yt: '7ODcC5z6Ca0' },
   ohno: { label: 'oh no no no', words: ['ohno', 'nonono'], pop: 'oh no', yt: 'MHfiNSsqOF0' },
   augh: { label: 'AUGHHH', words: ['augh'], pop: 'AUGH', yt: 'gft2w1d6gZE' },
