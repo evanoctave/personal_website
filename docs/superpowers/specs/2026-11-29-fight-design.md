@@ -179,3 +179,28 @@ Guns, bombs and the horse are out of /fight (still on the soundboard).
   name the HUD reads the state (stunned / GUARD BROKEN / down / pinned / on top …). When a grab is on
   for a human player the centre pulses `K · MOUNT` (the clip's square-button prompt); `canGrab` is
   exported for it. Mount camera sits higher (1.9 m) looking down at the pinned body.
+
+## Addendum 2026-11-30 (evening): more moves, dodge counters, impact frames
+
+- **Strings go longer.** `L L L L` spinning backfist (a full 360° turn, reaction `spinout`: the body
+  hit whips round a whole turn and reels for 0.9 s). `L L H H` spike: an axe kick that connects with the
+  launched body in the air (reaction `slam`: `up: -9` drives it straight into the floor, 1.2 s flat
+  knockdown; from standing the heel just folds them). The uppercut's cancel is 0.22 s so the spike
+  catches the body before it lands.
+- **Dodge counters.** A press buffered in a dodge's second half fires out of the dodge as a counter,
+  whatever string came before: the chain becomes `D` + the button. `D L` superman punch (1.3 m leap,
+  knockback). `D H` flying knee (launch), then `D H H` is the spike again — a move's `chain` may be a
+  list of routes, and the fighter's `chain` remembers the one it took.
+- **Finishers.** `finisher: true` on hook, uppercut, roundhouse, sweep, throw, backfist, spike, superman,
+  knee. A hit event carries it.
+- **Impact frames.** The engine emits `{ type: 'impact', by, who, move, ko, x, y, z }` when a finisher
+  lands as the second hit or later of a combo, or on the blow that KOs (the mount's pound included), and
+  stretches the hitstop to 0.16 s (×1.5 on a KO). The scene answers with the anime cut: the frame
+  inverts — fg ground, no floor, both bodies flat bg-colour silhouettes, hit flash off — with 34
+  speed-line wedges converging on the hit in the camera plane, flickering on two beats (0–70 ms,
+  90–160 ms) over 0.18 s, while the camera punches in (fov × 0.84) and eases back. A KO stretches every
+  time by 1.8 and throws more, longer lines. `IMPACT` at the top of scene.js.
+- **Renderer twist wrap.** A spin ends a whole turn on; the figure's smoothed `twist` is shifted by
+  multiples of 2π toward the wanted pose before easing so nothing unwinds.
+- **CPU.** Knows the two longer strings; 70 % of its dodges come back with a counter (knee → spike more
+  often than the punch).

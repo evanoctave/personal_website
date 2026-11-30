@@ -3,7 +3,7 @@
 // bursts, camera shake. FightPage.jsx loads this lazily so three.js only downloads on /fight, and only
 // with WebGL. the sim is engine.js; this file only looks at the world, never changes it.
 import {
-  AdditiveBlending, BufferGeometry, CapsuleGeometry, CircleGeometry, Color, DirectionalLight, Float32BufferAttribute,
+  AdditiveBlending, BufferGeometry, CapsuleGeometry, CircleGeometry, Color, DirectionalLight, DoubleSide, Float32BufferAttribute,
   Fog, Group, HemisphereLight, Line, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   Object3D, PCFSoftShadowMap, PerspectiveCamera, RingGeometry, Scene, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three'
@@ -21,6 +21,12 @@ const BODY = { hip: 0.95, spine: 0.3, chest: 0.3, head: 0.12, upperArm: 0.28, fo
 // KNOB: how long a hit burst lives (s) and how big it grows (m)
 const BURST_S = 0.32
 const BURST_R = 0.5
+// KNOB: impact frames — the anime cut on a string's last hit: the frame inverts to black silhouettes on a
+// white (fg) ground with speed lines converging on the hit. s = how long (s); beats = when it's inverted
+// (s from the start, [on, off]); zoom = how far the camera punches in (fov scale); lines = wedge count,
+// near/far = where they start and end (m), width = how fat the far end is (m). ko stretches it all
+const IMPACT = { s: 0.18, beats: [[0, 0.07], [0.09, 0.16]], zoom: 0.84, lines: 34, near: 0.3, far: [1.4, 3.2], width: [0.04, 0.14], koScale: 1.8 }
+const TAU = Math.PI * 2
 
 const cssColor = (name, fallback) =>
   (typeof getComputedStyle === 'function' && getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback
@@ -63,7 +69,8 @@ const STUMBLE = P({ ...IDLE, lean: -0.55, chestLean: -0.3, headNod: -0.5, y: -0.
 
 // KNOB: the moves' key poses. each attack is a list of [at, pose] with `at` in 0–1 of the move; W/A mark
 // the end of the windup and of the active window (filled in from the engine's phases). the frame after
-// A is the follow-through: the swing carries past the target before the stance comes back
+// A is the follow-through: the swing carries past the target before the stance comes back. a numbered frame
+// before W must sit below W's fraction (windup / move length) or the sampler skips the windup pose
 const W = 'windup'
 const A = 'active'
 const ATTACKS = {
@@ -125,6 +132,44 @@ const ATTACKS = {
     [0.62, P({ ...IDLE, lean: 0.05, twist: -1.5, chestTwist: -0.8, roll: 0.4, lSwing: 2.5, rSwing: 0.3, lOut: 0.6, rOut: 0.3, lElbow: 0.3, rElbow: 1.2, y: -0.12, rLegSwing: -0.6, lKnee: 0.5 })],
     [1, IDLE],
   ],
+  // the spinning backfist: coil, then one full turn — back to them halfway, the arm whipping round level
+  // at the end — and the stance comes back a whole turn on (twist wraps in the renderer)
+  backfist: [
+    [0, IDLE],
+    [0.1, P({ ...IDLE, twist: 1.1, chestTwist: 0.4, lean: 0.2, y: -0.2, rSwing: 0.2, rOut: 0.6, rElbow: 1.6, lSwing: 1.2, rKnee: 0.8, lKnee: 0.8 })],
+    [0.2, P({ ...IDLE, twist: IDLE.twist - 2.6, chestTwist: 0.2, lean: 0.1, roll: 0.2, y: -0.16, rSwing: 0.5, rOut: 1.45, rElbow: 0.9, lSwing: 0.9, lOut: 0.9, lElbow: 1.6, rLegSwing: -0.4, lLegSwing: 0.7, rKnee: 0.5 })],
+    [W, P({ ...IDLE, twist: IDLE.twist - 4.9, chestTwist: -0.1, lean: 0.2, roll: 0.05, y: -0.14, rSwing: 0.9, rOut: 1.5, rElbow: 0.4, lSwing: 1.0, lOut: 0.5, lElbow: 2.0, rLegSwing: -0.5, lLegSwing: 0.6, rKnee: 0.5 })],
+    [A, P({ ...IDLE, twist: IDLE.twist - TAU - 0.5, chestTwist: -0.6, lean: 0.3, roll: -0.1, y: -0.14, rSwing: 1.5, rOut: 1.55, rElbow: 0.1, lSwing: 1.1, lElbow: 2.3, rLegSwing: -0.6, lLegSwing: 0.6, headNod: 0.15 })],
+    [0.72, P({ ...IDLE, twist: IDLE.twist - TAU - 0.8, chestTwist: -0.4, lean: 0.2, y: -0.16, rSwing: 1.3, rOut: 1.0, rElbow: 1.0, rLegSwing: -0.5 })],
+    [1, P({ ...IDLE, twist: IDLE.twist - TAU })],
+  ],
+  // the spike: an axe kick — the leg swings straight up past the head, then chops down through the body
+  spike: [
+    [0, IDLE],
+    [W, P({ ...IDLE, lean: -0.5, chestLean: -0.2, twist: 0.3, y: 0.02, rLegSwing: 2.7, rKnee: 0.15, rLegOut: 0.1, lKnee: 0.25, lLegSwing: 0.1, lSwing: 1.4, lElbow: 1.6, rSwing: 2.2, rOut: 0.5, rElbow: 0.6, headNod: -0.3 })],
+    [A, P({ ...IDLE, lean: 0.6, chestLean: 0.3, twist: -0.3, y: -0.2, rLegSwing: 0.9, rKnee: 0.05, rLegOut: 0.05, lKnee: 0.7, lLegSwing: 0.3, lSwing: 0.3, lElbow: 1.5, rSwing: -0.9, rOut: 0.5, rElbow: 0.4, headNod: 0.6 })],
+    [0.7, P({ ...IDLE, lean: 0.7, chestLean: 0.2, y: -0.28, rLegSwing: 0.2, rKnee: 0.3, lKnee: 0.9, lLegSwing: 0.4, rSwing: -0.6, lSwing: 0.2, headNod: 0.6 })],
+    [1, IDLE],
+  ],
+  // the superman punch: crouch and load the arm, then both feet leave the floor — legs trailing, body
+  // stretched out over the gap — and the overhand lands as the feet come back down
+  superman: [
+    [0, IDLE],
+    [0.11, P({ ...IDLE, y: -0.34, lean: 0.55, twist: 0.7, chestTwist: 0.4, rSwing: -0.6, rElbow: 1.0, rOut: 0.4, lSwing: 0.9, lElbow: 1.9, lKnee: 1.4, rKnee: 1.3, lLegSwing: 0.9, rLegSwing: 0.4, headNod: 0.3 })],
+    [W, P({ ...IDLE, y: 0.36, lean: 0.65, twist: 0.5, chestTwist: 0.3, rSwing: 2.9, rElbow: 1.2, rOut: 0.45, lSwing: 1.6, lElbow: 1.2, lOut: 0.3, lLegSwing: -0.9, rLegSwing: -1.2, lKnee: 1.3, rKnee: 1.0, headNod: -0.1 })],
+    [A, P({ ...IDLE, y: 0.18, lean: 0.75, twist: -0.6, chestTwist: -0.7, rSwing: 1.5, rElbow: 0.05, rOut: 0.05, lSwing: 1.0, lElbow: 2.2, lLegSwing: -0.3, rLegSwing: -0.8, lKnee: 1.0, rKnee: 1.2, headNod: 0.3 })],
+    [0.72, P({ ...IDLE, y: -0.3, lean: 0.5, twist: -0.4, chestTwist: -0.3, rSwing: 1.0, rElbow: 0.9, lKnee: 1.4, rKnee: 1.2, lLegSwing: 0.7, rLegSwing: -0.2, headNod: 0.4 })],
+    [1, IDLE],
+  ],
+  // the flying knee: dip, spring up with the knee driven high, both hands dragging the head down onto it
+  knee: [
+    [0, IDLE],
+    [0.1, P({ ...IDLE, y: -0.3, lean: 0.35, lKnee: 1.3, rKnee: 1.2, lLegSwing: 0.7, rLegSwing: 0.2, lSwing: 1.5, rSwing: 1.5, lElbow: 0.6, rElbow: 0.6, lOut: 0.2, rOut: 0.2 })],
+    [W, P({ ...IDLE, y: 0.42, lean: 0.1, chestLean: 0.1, twist: 0.2, rLegSwing: 1.9, rKnee: 2.5, rLegOut: 0.1, lLegSwing: -0.7, lKnee: 0.9, lSwing: 1.4, rSwing: 1.4, lElbow: 1.3, rElbow: 1.3, lOut: 0.15, rOut: 0.15, headNod: -0.1 })],
+    [A, P({ ...IDLE, y: 0.3, lean: 0.4, chestLean: 0.3, twist: -0.1, rLegSwing: 2.1, rKnee: 2.6, rLegOut: 0.05, lLegSwing: -0.6, lKnee: 1.0, lSwing: 0.6, rSwing: 0.6, lElbow: 1.9, rElbow: 1.9, lOut: 0.1, rOut: 0.1, headNod: 0.5 })],
+    [0.72, P({ ...IDLE, y: -0.22, lean: 0.4, rLegSwing: 0.5, rKnee: 1.2, lKnee: 1.2, lLegSwing: 0.6, lSwing: 0.9, rSwing: 0.9, lElbow: 1.8, rElbow: 1.8, headNod: 0.4 })],
+    [1, IDLE],
+  ],
 }
 
 // KNOB: the rest of the animations, as [at, pose] lists over their own 0–1 (clips without a length,
@@ -134,6 +179,23 @@ const CLIPS = {
   hit_light: [[0, IDLE], [0.22, P({ ...IDLE, chestLean: -0.45, headNod: -0.55, twist: 0.7, lSwing: 0.5, rSwing: 0.3, lElbow: 1.6, rElbow: 1.8, y: -0.16 })], [0.6, P({ ...IDLE, chestLean: -0.15, headNod: -0.2, twist: 0.5 })], [1, IDLE]],
   hit_heavy: [[0, IDLE], [0.28, P({ ...IDLE, lean: -0.35, chestLean: -0.6, headNod: -0.7, twist: -0.5, lSwing: 0.2, rSwing: -0.2, lOut: 0.7, rOut: 0.7, lElbow: 1.0, rElbow: 1.0, lKnee: 0.8, rKnee: 0.7, y: -0.2 })], [0.65, P({ ...IDLE, lean: -0.1, chestLean: -0.2, headNod: -0.25, y: -0.16, lKnee: 0.7, rKnee: 0.6 })], [1, IDLE]],
   hit_knockback: [[0, IDLE], [0.3, STUMBLE], [0.75, P({ ...IDLE, lean: -0.35, lOut: 0.6, rOut: 0.6, lElbow: 1.2, rElbow: 1.2, y: -0.2, lKnee: 0.9, rKnee: 0.9 })], [1, IDLE]],
+  // spun out: the head whips round first, the whole body follows through a full turn, arms flung wide,
+  // reeling with the back to them, and comes round the long way to face up again
+  hit_spinout: [
+    [0, IDLE],
+    [0.12, P({ ...IDLE, twist: IDLE.twist + 1.0, chestTwist: 0.6, headTurn: 0.8, chestLean: -0.3, lSwing: 0.6, rSwing: 0.4, lOut: 0.9, rOut: 0.7, lElbow: 0.9, rElbow: 1.1, y: -0.14 })],
+    [0.4, P({ ...IDLE, twist: IDLE.twist + 3.4, chestTwist: 0.2, roll: 0.25, lean: -0.3, headNod: -0.3, lSwing: 0.2, rSwing: 0.1, lOut: 1.3, rOut: 1.2, lElbow: 0.5, rElbow: 0.5, lLegSwing: 0.6, rLegSwing: -0.4, lKnee: 0.5, rKnee: 0.9, y: -0.2 })],
+    [0.7, P({ ...IDLE, twist: IDLE.twist + 5.4, roll: -0.2, lean: 0.25, headNod: 0.3, lSwing: 0.4, rSwing: 0.3, lOut: 0.8, rOut: 0.9, lElbow: 0.8, rElbow: 0.8, lKnee: 1.0, rKnee: 0.7, lLegSwing: 0.2, rLegSwing: 0.3, y: -0.26 })],
+    [1, P({ ...IDLE, twist: IDLE.twist + TAU, lean: 0.15, y: -0.18, lKnee: 0.8, rKnee: 0.7 })],
+  ],
+  // spiked: folded in half by the heel, then driven flat onto the back with a bounce
+  hit_slam: [
+    [0, IDLE],
+    [0.3, P({ ...IDLE, lean: 1.25, chestLean: 0.3, headNod: 0.7, lSwing: 0.2, rSwing: 0.2, lOut: 0.5, rOut: 0.5, lElbow: 0.5, rElbow: 0.5, lKnee: 1.4, rKnee: 1.4, lLegSwing: 0.9, rLegSwing: 0.7, y: -0.42 })],
+    [0.6, P({ ...LYING, y: -0.86, lSwing: 0.9, rSwing: 0.9, lOut: 0.9, rOut: 0.9, lLegSwing: 0.5, rLegSwing: 0.4, lKnee: 0.6, rKnee: 0.5 })],
+    [0.78, P({ ...LYING, y: -0.7 })],
+    [1, LYING],
+  ],
   hit_launch: [[0, IDLE], [0.35, P({ ...REST, lean: -1.1, chestLean: -0.4, headNod: -0.6, lSwing: 1.4, rSwing: 1.2, lOut: 1.2, rOut: 1.1, lElbow: 1.0, rElbow: 1.0, lLegSwing: 1.1, rLegSwing: 1.3, lKnee: 1.3, rKnee: 1.0 })], [1, P({ ...LYING, y: -0.6, lying: 0.85 })]],
   // thrown: folded double by the collar, then spinning through the air legs-up, then flat
   hit_fling: [
@@ -418,6 +480,10 @@ export function createFightScene(container) {
   const matBurst = new MeshBasicMaterial({ transparent: true, opacity: 1, depthWrite: false, blending: AdditiveBlending })
   const bursts = []
 
+  // impact frames: the state of the current one, the speed-line wedges, and whether the frame is inverted
+  const matLines = new MeshBasicMaterial({ side: DoubleSide, depthTest: false })
+  const impactState = { age: Infinity, scale: 1, lines: null, inverted: false }
+
   const applyTheme = () => {
     const t = theme.current
     scene.background = new Color(t.bg)
@@ -428,10 +494,33 @@ export function createFightScene(container) {
     matB.color.set(t.muted)
     flashColor.set(t.fg)
     matBurst.color.set(t.fg)
+    matLines.color.set(t.bg)
     hemi.color.set(t.fg)
     hemi.groundColor.set(t.bg)
+    floor.visible = true
+    rings.forEach((ring) => { ring.visible = true })
+    cross.visible = true
   }
   applyTheme()
+
+  // the inverted frame: fg ground, no floor, both bodies flat black (the bg), speed lines on
+  const applyInverted = () => {
+    const t = theme.current
+    scene.background = new Color(t.fg)
+    scene.fog = null
+    matA.color.set(t.bg)
+    matB.color.set(t.bg)
+    floor.visible = false
+    rings.forEach((ring) => { ring.visible = false })
+    cross.visible = false
+  }
+  const setInverted = (on) => {
+    if (on === impactState.inverted) return
+    impactState.inverted = on
+    if (on) applyInverted()
+    else applyTheme()
+    if (impactState.lines) impactState.lines.visible = on
+  }
 
   // camera state: where it is and where it looks, both smoothed. `side` keeps it from flipping sides
   const camPos = new Vector3(0, 2.2, 6)
@@ -462,12 +551,31 @@ export function createFightScene(container) {
     world.fighters.forEach((f, i) => {
       const fig = figures[i]
       const want = targetPose(f, time + i * 1.3)
+      // a full spin ends a whole turn on: take the short way round to the next pose, never unwind
+      fig.pose.twist += Math.round((want.twist - fig.pose.twist) / TAU) * TAU
       for (const k of Object.keys(REST)) fig.pose[k] = lerp(fig.pose[k], want[k], rate)
       applyPose(fig, fig.pose, f)
-      // the body lights up for a beat when hit
+      // the body lights up for a beat when hit (not in an inverted frame: silhouettes stay black)
       const mat = i === 0 ? matA : matB
-      mat.emissive.copy(flashColor).multiplyScalar(f.hitFlash > 0 ? FLINCH.flash * Math.min(1, f.hitFlash / FLINCH.s) : 0)
+      mat.emissive.copy(flashColor).multiplyScalar(f.hitFlash > 0 && !impactState.inverted ? FLINCH.flash * Math.min(1, f.hitFlash / FLINCH.s) : 0)
     })
+
+    // the impact frame: flicker inverted on its beats, punch the camera in and ease it back out
+    impactState.age += dt
+    const impactK = impactState.age / (IMPACT.s * impactState.scale)
+    if (impactK < 1) {
+      setInverted(IMPACT.beats.some(([on, off]) => impactState.age >= on * impactState.scale && impactState.age < off * impactState.scale))
+      camera.fov = FOV * lerp(IMPACT.zoom, 1, easeOut(impactK))
+    } else {
+      setInverted(false)
+      if (impactState.lines) {
+        scene.remove(impactState.lines)
+        impactState.lines.geometry.dispose()
+        impactState.lines = null
+      }
+      camera.fov = FOV
+    }
+    camera.updateProjectionMatrix()
 
     // camera: side-on to the pair, pulled back by their gap, never flipping across
     const mx = (a.x + b.x) / 2
@@ -496,7 +604,7 @@ export function createFightScene(container) {
     camPos.lerp(wantPos, follow)
     camLook.lerp(wantLook, follow)
     camera.position.copy(camPos)
-    if (world.shake > 0.002) {
+    if (world.shake > 0.002 && !impactState.inverted) {
       camera.position.x += (Math.random() - 0.5) * world.shake * 0.25
       camera.position.y += (Math.random() - 0.5) * world.shake * 0.25
     }
@@ -522,6 +630,46 @@ export function createFightScene(container) {
     renderer.render(scene, camera)
   }
 
+  // an impact frame at a hit: speed-line wedges converge on the spot in the camera's plane, then the
+  // frame flickers inverted for a few beats (see IMPACT). ko = the big one
+  const impact = (x, y, z, ko = false) => {
+    if (impactState.lines) {
+      scene.remove(impactState.lines)
+      impactState.lines.geometry.dispose()
+    }
+    const spot = new Vector3(x, y, z)
+    const toCam = new Vector3().subVectors(camera.position, spot).normalize()
+    const up = new Vector3(0, 1, 0)
+    const right = new Vector3().crossVectors(up, toCam).normalize()
+    const upP = new Vector3().crossVectors(toCam, right).normalize()
+    const n = Math.round(IMPACT.lines * (ko ? 1.4 : 1))
+    const pts = []
+    const dir = new Vector3()
+    const perp = new Vector3()
+    for (let i = 0; i < n; i += 1) {
+      const a = (i / n) * TAU + (Math.random() - 0.5) * (TAU / n)
+      dir.copy(right).multiplyScalar(Math.cos(a)).addScaledVector(upP, Math.sin(a))
+      perp.copy(right).multiplyScalar(-Math.sin(a)).addScaledVector(upP, Math.cos(a))
+      const near = IMPACT.near * (0.7 + Math.random() * 0.6)
+      const far = lerp(IMPACT.far[0], IMPACT.far[1], Math.random()) * (ko ? 1.3 : 1)
+      const w = lerp(IMPACT.width[0], IMPACT.width[1], Math.random())
+      const tip = spot.clone().addScaledVector(dir, near).addScaledVector(toCam, 0.3)
+      const b1 = spot.clone().addScaledVector(dir, far).addScaledVector(perp, w).addScaledVector(toCam, 0.3)
+      const b2 = spot.clone().addScaledVector(dir, far).addScaledVector(perp, -w).addScaledVector(toCam, 0.3)
+      pts.push(tip.x, tip.y, tip.z, b1.x, b1.y, b1.z, b2.x, b2.y, b2.z)
+    }
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(pts, 3))
+    const lines = new Mesh(g, matLines)
+    lines.renderOrder = 10
+    lines.visible = false
+    scene.add(lines)
+    impactState.lines = lines
+    impactState.age = 0
+    impactState.scale = ko ? IMPACT.koScale : 1
+    setInverted(true)
+  }
+
   // a ring that grows and fades at a hit. flat = on the floor (knockdown dust)
   const burst = (x, y, z, size = 1, flat = false) => {
     const mesh = new Mesh(new RingGeometry(0.55, 1, 28), matBurst.clone())
@@ -542,7 +690,8 @@ export function createFightScene(container) {
 
   const setTheme = () => {
     theme.current = readTheme()
-    applyTheme()
+    if (impactState.inverted) applyInverted()
+    else applyTheme()
   }
 
   const dispose = () => {
@@ -551,5 +700,5 @@ export function createFightScene(container) {
     scene.traverse((obj) => obj.geometry?.dispose?.())
   }
 
-  return { render, resize, burst, basis, setTheme, dispose, canvas: renderer.domElement }
+  return { render, resize, burst, impact, basis, setTheme, dispose, canvas: renderer.domElement }
 }

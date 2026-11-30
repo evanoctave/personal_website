@@ -93,7 +93,7 @@ describe('fight engine', () => {
     events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
     events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
     events.push(...press(world, 0, { heavy: true }))
-    events.push(...run(world, [idle, idle], 0.4))
+    events.push(...run(world, [idle, idle], 0.5)) // the uppercut ends the string mid-combo: an impact frame's freeze is in here
     const b = world.fighters[1]
     expect(hits(events).map((e) => e.move)).toEqual(['jab', 'cross', 'uppercut'])
     expect(b.y).toBeGreaterThan(0.2)
@@ -320,5 +320,113 @@ describe('throw and mount (2026-11-30 addendum)', () => {
     run(thrown, [idle, idle], 1.4)
     expect(thrown.fighters[1].state).toBe('down')
     expect(thrown.fighters[1].flat).toBe(true)
+  })
+})
+
+describe('more moves and impact frames (2026-11-30 addendum 3)', () => {
+  const dodgeThen = (world, button) => {
+    const events = [...press(world, 0, { dodge: true, mz: 1 })]
+    events.push(...run(world, [idle, idle], 0.25))
+    events.push(...press(world, 0, { [button]: true })) // buffered in the dodge's second half
+    events.push(...run(world, [idle, idle], 0.5))
+    return events
+  }
+
+  it('L L L L is jab, cross, hook, spinning backfist: the fourth connects after the knockback and spins them out', () => {
+    const world = closeUp(1.0)
+    const b = world.fighters[1]
+    const events = []
+    for (let i = 0; i < 4; i += 1) events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
+    events.push(...run(world, [idle, idle], 0.3))
+    expect(hits(events).map((e) => e.move)).toEqual(['jab', 'cross', 'hook', 'backfist'])
+    expect(hits(events)[3].reaction).toBe('spinout')
+    expect(b.state).toBe('hit')
+    expect(animOf(b).anim).toBe('hit_spinout')
+    expect(world.fighters[0].chain).toBe('LLLL')
+    run(world, [idle, idle], 1.2)
+    expect(b.state).toBe('idle')
+  })
+
+  it('L L H H spikes the launched body out of the air into a long flat knockdown', () => {
+    const world = closeUp(1.0)
+    const b = world.fighters[1]
+    const events = []
+    events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
+    events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
+    events.push(...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.3))
+    events.push(...press(world, 0, { heavy: true })) // buffered during the uppercut
+    let airborneAtSpike = false
+    for (let t = 0; t < 1.0; t += 1 / 60) {
+      const got = step(world, [idle, idle], 1 / 60)
+      if (got.some((e) => e.type === 'hit' && e.move === 'spike') && b.y > 0.05) airborneAtSpike = true
+      events.push(...got)
+    }
+    expect(hits(events).map((e) => e.move)).toEqual(['jab', 'cross', 'uppercut', 'spike'])
+    expect(hits(events)[3].reaction).toBe('slam')
+    expect(airborneAtSpike).toBe(true)
+    expect(b.y).toBe(0)
+    expect(b.state).toBe('down')
+    expect(b.flat).toBe(true)
+    expect(b.dur).toBe(REACTIONS.slam.down)
+  })
+
+  it('an attack out of a dodge is a counter: L the superman punch, H the flying knee, then H again spikes', () => {
+    const world = closeUp(1.0)
+    const events = dodgeThen(world, 'light')
+    expect(hits(events).map((e) => e.move)).toEqual(['superman'])
+    expect(world.fighters[0].chain).toBe('DL')
+    expect(hits(events)[0].reaction).toBe('knockback')
+    const knee = closeUp(1.0)
+    const b = knee.fighters[1]
+    const more = dodgeThen(knee, 'heavy')
+    expect(hits(more).map((e) => e.move)).toEqual(['knee'])
+    expect(hits(more)[0].reaction).toBe('launch')
+    expect(knee.fighters[0].chain).toBe('DH')
+    expect(b.y).toBeGreaterThan(0) // still in the air
+    more.push(...press(knee, 0, { heavy: true }), ...run(knee, [idle, idle], 0.5))
+    expect(hits(more).map((e) => e.move)).toEqual(['knee', 'spike'])
+    expect(knee.fighters[0].chain).toBe('DHH')
+    // a plain press with no dodge is still the string
+    const plain = closeUp(1.0)
+    press(plain, 0, { light: true })
+    expect(plain.fighters[0].move).toBe('jab')
+  })
+
+  it('impact frames: a string ender that lands as the second hit or later, and any KO; not a lone finisher', () => {
+    const world = closeUp(1.2)
+    const events = []
+    events.push(...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.4))
+    events.push(...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.5))
+    expect(hits(events).map((e) => e.move)).toEqual(['kick', 'roundhouse'])
+    const impacts = events.filter((e) => e.type === 'impact')
+    expect(impacts).toHaveLength(1)
+    expect(impacts[0]).toMatchObject({ by: 0, who: 1, move: 'roundhouse', ko: false })
+    expect(impacts[0].y).toBeGreaterThan(1)
+    // the hit event says it was a finisher
+    expect(hits(events)[1].finisher).toBe(true)
+    expect(hits(events)[0].finisher).toBe(false)
+    const solo = closeUp(1.0)
+    solo.fighters[0].chain = 'H' // pretend a kick that whiffed
+    const only = [...press(solo, 0, { heavy: true }), ...run(solo, [idle, idle], 0.6)]
+    expect(hits(only).map((e) => e.move)).toEqual(['roundhouse'])
+    expect(only.filter((e) => e.type === 'impact')).toHaveLength(0)
+    const ko = closeUp(1.0)
+    ko.fighters[1].hp = 2
+    const end = [...press(ko, 0, { light: true }), ...run(ko, [idle, idle], 0.3)]
+    expect(end.find((e) => e.type === 'impact')).toMatchObject({ by: 0, who: 1, ko: true })
+    expect(end.find((e) => e.type === 'ko')).toEqual({ type: 'ko', who: 1 })
+  })
+
+  it('a KO in the mount is an impact too, and the finishers are marked', () => {
+    const world = closeUp(1.2)
+    press(world, 0, { heavy: true })
+    run(world, [idle, idle], 0.4)
+    press(world, 0, { heavy: true })
+    run(world, [idle, idle], 0.7)
+    world.fighters[1].hp = 3
+    const events = [...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.4), ...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3)]
+    expect(events.find((e) => e.type === 'impact')).toMatchObject({ ko: true, move: 'pound' })
+    for (const id of ['hook', 'uppercut', 'roundhouse', 'sweep', 'throw', 'backfist', 'spike', 'superman', 'knee']) expect(MOVES[id].finisher).toBe(true)
+    for (const id of ['jab', 'cross', 'kick']) expect(MOVES[id].finisher).toBeFalsy()
   })
 })

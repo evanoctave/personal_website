@@ -6,8 +6,10 @@
 // createWorld() → world. startRound(world) puts both up. step(world, inputs, dt) advances time and
 // returns the events: { type: 'hit', by, move, reaction, blocked, x, y, z } · { type: 'guardBreak', who }
 // · { type: 'dodged', who } · { type: 'dodge', who } · { type: 'down', who } · { type: 'comboEnd', by, hits }
-// · { type: 'ko', who, flat? } · { type: 'grab', by } · { type: 'mountEnd', by }. a hit with move 'pound' is a
-// ground punch in the mount (see MOUNT). inputs is [p1, p2], each { mx, mz, light, heavy, block, dodge }: mx/mz a
+// · { type: 'ko', who, flat? } · { type: 'grab', by } · { type: 'mountEnd', by } · { type: 'impact', by, who, move,
+// ko, x, y, z } (a string's last hit landing as part of a combo, or the KO blow: the renderer's impact frames).
+// a hit with move 'pound' is a ground punch in the mount (see MOUNT); a hit carries `finisher` when the move ends
+// a string. inputs is [p1, p2], each { mx, mz, light, heavy, block, dodge }: mx/mz a
 // world-space move direction (-1..1), light/heavy/dodge true on the frame the key went down, block
 // true while held.
 //
@@ -57,6 +59,8 @@ export const REACTIONS = {
   launch: { stun: 0.5, push: 1.5, up: 4.6 }, // lands into a knockdown
   knockdown: { stun: 0.4, push: 2.6 }, // straight to the floor
   fling: { stun: 0.5, push: 16, up: 4.0, down: 1.3 }, // thrown: flies, lands into a long knockdown
+  spinout: { stun: 0.9, push: 2.4 }, // spun right round, reeling with the back turned
+  slam: { stun: 0.3, push: 1.2, up: -9, down: 1.2 }, // spiked out of the air: driven straight into the floor
   pound: { stun: 0 }, // a ground punch on a pinned body: no movement
 }
 
@@ -65,23 +69,36 @@ export const REACTIONS = {
 export const MOUNT = { reach: 1.25, grab: 0.35, pound: 0.25, damage: 5, maxPounds: 6, idle: 2.0, stand: 0.4, hitstop: 0.06, shake: 0.35 }
 // KNOB: how long the got-hit flinch / flash lasts (s)
 const FLINCH_S = 0.3
+// KNOB: the freeze on an impact frame (s): a string ender landing mid-combo, or the KO
+const IMPACT_HITSTOP = 0.16
 const MOUNT_OFFSET = -0.25 // where the attacker kneels: past the pinned hips, over the chest (negative = beyond them)
 
 // KNOB: the moves. times in s (windup → active → recover); `cancel` = s after the active window opens
 // when a buffered next press fires (the chain flow). reach = max centre-to-centre distance that connects
-// (m). lunge = how far the attacker steps in during the windup (m). hitstop = freeze on contact (s)
+// (m). lunge = how far the attacker steps in during the windup (m). hitstop = freeze on contact (s).
+// chain is the string that gets here (a list when several do); 'D' at the front means out of a dodge.
+// finisher = ends a string: landing one mid-combo is an impact frame
 export const MOVES = {
   jab: { chain: 'L', windup: 0.08, active: 0.07, recover: 0.22, cancel: 0.1, damage: 5, guard: 8, reach: 1.2, lunge: 0.35, reaction: 'light', hitstop: 0.05 },
   cross: { chain: 'LL', windup: 0.1, active: 0.07, recover: 0.26, cancel: 0.12, damage: 7, guard: 10, reach: 1.25, lunge: 0.4, reaction: 'light', hitstop: 0.06 },
-  hook: { chain: 'LLL', windup: 0.16, active: 0.08, recover: 0.38, cancel: 0.2, damage: 12, guard: 16, reach: 1.25, lunge: 0.45, reaction: 'knockback', hitstop: 0.09 },
-  uppercut: { chain: 'LLH', windup: 0.18, active: 0.08, recover: 0.46, cancel: 0.26, damage: 14, guard: 18, reach: 1.15, lunge: 0.4, reaction: 'launch', hitstop: 0.1 },
+  hook: { chain: 'LLL', windup: 0.16, active: 0.08, recover: 0.38, cancel: 0.2, damage: 12, guard: 16, reach: 1.25, lunge: 0.45, reaction: 'knockback', hitstop: 0.09, finisher: true },
+  uppercut: { chain: 'LLH', windup: 0.18, active: 0.08, recover: 0.46, cancel: 0.22, damage: 14, guard: 18, reach: 1.15, lunge: 0.4, reaction: 'launch', hitstop: 0.1, finisher: true },
   kick: { chain: 'H', windup: 0.16, active: 0.09, recover: 0.34, cancel: 0.16, damage: 9, guard: 14, reach: 1.45, lunge: 0.4, reaction: 'heavy', hitstop: 0.07 },
-  roundhouse: { chain: 'HH', windup: 0.22, active: 0.1, recover: 0.5, cancel: 0.3, damage: 16, guard: 22, reach: 1.5, lunge: 0.5, reaction: 'knockdown', hitstop: 0.11 },
-  sweep: { chain: 'LH', windup: 0.16, active: 0.1, recover: 0.42, cancel: 0.24, damage: 8, guard: 20, reach: 1.3, lunge: 0.2, reaction: 'knockdown', low: true, hitstop: 0.08 },
+  roundhouse: { chain: 'HH', windup: 0.22, active: 0.1, recover: 0.5, cancel: 0.3, damage: 16, guard: 22, reach: 1.5, lunge: 0.5, reaction: 'knockdown', hitstop: 0.11, finisher: true },
+  sweep: { chain: 'LH', windup: 0.16, active: 0.1, recover: 0.42, cancel: 0.24, damage: 8, guard: 20, reach: 1.3, lunge: 0.2, reaction: 'knockdown', low: true, hitstop: 0.08, finisher: true },
   // a grab: a block doesn't stop it (a dodge still does). shake overrides the damage-based default
-  throw: { chain: 'HL', windup: 0.26, active: 0.1, recover: 0.55, cancel: 0.45, damage: 14, guard: 30, reach: 1.2, lunge: 0.3, reaction: 'fling', hitstop: 0.12, grab: true, shake: 0.6 },
+  throw: { chain: 'HL', windup: 0.26, active: 0.1, recover: 0.55, cancel: 0.45, damage: 14, guard: 30, reach: 1.2, lunge: 0.3, reaction: 'fling', hitstop: 0.12, grab: true, shake: 0.6, finisher: true },
+  // past the hook: a full spin, the back of the fist whipping round into the reeling body
+  backfist: { chain: 'LLLL', windup: 0.26, active: 0.08, recover: 0.5, cancel: 0.3, damage: 15, guard: 20, reach: 1.5, lunge: 0.8, reaction: 'spinout', hitstop: 0.11, finisher: true, shake: 0.5 },
+  // past the uppercut or the flying knee: an axe kick that spikes the launched body into the floor
+  spike: { chain: ['LLHH', 'DHH'], windup: 0.14, active: 0.1, recover: 0.5, cancel: 0.3, damage: 12, guard: 16, reach: 1.4, lunge: 0.35, reaction: 'slam', hitstop: 0.13, finisher: true, shake: 0.7 },
+  // the dodge counters: slip a swing, then leap back in with an overhand (superman punch) or a knee
+  superman: { chain: 'DL', windup: 0.2, active: 0.1, recover: 0.5, cancel: 0.28, damage: 14, guard: 22, reach: 1.9, lunge: 1.3, reaction: 'knockback', hitstop: 0.1, finisher: true, shake: 0.45 },
+  knee: { chain: 'DH', windup: 0.18, active: 0.1, recover: 0.46, cancel: 0.22, damage: 13, guard: 20, reach: 1.7, lunge: 1.1, reaction: 'launch', hitstop: 0.1, finisher: true, shake: 0.45 },
 }
-const BY_CHAIN = Object.fromEntries(Object.entries(MOVES).map(([id, move]) => [move.chain, id]))
+const chainsOf = (move) => [].concat(move.chain)
+const BY_CHAIN = {}
+for (const [id, move] of Object.entries(MOVES)) for (const chain of chainsOf(move)) BY_CHAIN[chain] = id
 export const moveLength = (move) => move.windup + move.active + move.recover
 
 const makeFighter = (x, facing) => ({
@@ -140,10 +157,13 @@ const setState = (f, state, extra = {}) => {
   Object.assign(f, extra)
 }
 
-const startMove = (f, id) => {
+// `button` is the press that got here: the string remembers the route it took (LLHH vs DHH)
+const startMove = (f, id, button) => {
   const move = MOVES[id]
+  const chains = chainsOf(move)
+  const chain = chains.includes(f.chain + button) ? f.chain + button : chains[0]
   setState(f, 'attack', { move: id, dur: moveLength(move) })
-  f.chain = move.chain
+  f.chain = chain
   f.buffered = null
 }
 
@@ -196,7 +216,7 @@ const applyInput = (f, input, events, who, other) => {
   // attacks: now if free, buffered if mid-move (fires at the cancel point)
   if (button) {
     if (canAct(f)) {
-      startMove(f, nextMove(f, button))
+      startMove(f, nextMove(f, button), button)
       return
     }
     if (f.state === 'attack' || (f.state === 'dodge' && f.t > DODGE.time * 0.5)) f.buffered = button
@@ -344,13 +364,14 @@ const tryHit = (world, f, who, other, events) => {
   const dir = { x: Math.cos(f.facing), z: Math.sin(f.facing) }
   const spot = { x: other.x, y: 1.35 + other.y, z: other.z }
   world.hitstop = Math.max(world.hitstop, blocked ? move.hitstop * 0.5 : move.hitstop)
+  const finisher = Boolean(move.finisher)
 
   if (blocked) {
     other.guard -= move.guard
     other.sinceBlock = 0
     other.pushX += dir.x * BLOCK_PUSH
     other.pushZ += dir.z * BLOCK_PUSH
-    events.push({ type: 'hit', by: who, move: f.move, reaction: 'block', blocked: true, ...spot })
+    events.push({ type: 'hit', by: who, move: f.move, reaction: 'block', blocked: true, finisher, ...spot })
     if (other.guard <= 0) {
       other.guard = 0
       setState(other, 'stagger', { dur: STAGGER_S })
@@ -367,11 +388,13 @@ const tryHit = (world, f, who, other, events) => {
   other.hitSide = f.combo.hits % 2 ? -1 : 1
   other.pushX += dir.x * reaction.push
   other.pushZ += dir.z * reaction.push
-  if (reaction.up) other.vy = reaction.up
+  // a launch sends them up; a spike only drives them down if they're off the floor
+  if (reaction.up) other.vy = reaction.up > 0 || other.y > 0 ? reaction.up : 0
   f.combo.hits += 1
   f.combo.timer = COMBO_WINDOW
   world.shake = Math.max(world.shake, move.shake ?? move.damage / 40)
-  events.push({ type: 'hit', by: who, move: f.move, reaction: move.reaction, blocked: false, ...spot })
+  events.push({ type: 'hit', by: who, move: f.move, reaction: move.reaction, blocked: false, finisher, ...spot })
+  impact(world, f, who, other, finisher, events, spot)
 
   if (other.hp <= 0) {
     knockOut(world, f, who, other, events)
@@ -383,6 +406,14 @@ const tryHit = (world, f, who, other, events) => {
   } else {
     setState(other, 'hit', { reaction: move.reaction, dur: reaction.stun })
   }
+}
+
+// the impact frame: a string ender landing as the second hit or later of a combo, or the blow that KOs
+const impact = (world, f, who, other, finisher, events, spot) => {
+  const ko = other.hp <= 0
+  if (!ko && !(finisher && f.combo.hits >= 2)) return
+  world.hitstop = Math.max(world.hitstop, IMPACT_HITSTOP * (ko ? 1.5 : 1))
+  events.push({ type: 'impact', by: who, who: 1 - who, move: f.move ?? 'pound', ko, ...spot })
 }
 
 const knockOut = (world, f, who, other, events) => {
@@ -413,7 +444,9 @@ const tryPound = (world, f, who, other, events) => {
   f.combo.timer = COMBO_WINDOW
   world.hitstop = Math.max(world.hitstop, MOUNT.hitstop)
   world.shake = Math.max(world.shake, MOUNT.shake)
-  events.push({ type: 'hit', by: who, move: 'pound', reaction: 'pound', blocked: false, x: other.x, y: 0.35, z: other.z })
+  const spot = { x: other.x, y: 0.35, z: other.z }
+  events.push({ type: 'hit', by: who, move: 'pound', reaction: 'pound', blocked: false, finisher: false, ...spot })
+  impact(world, f, who, other, false, events, spot)
   if (other.hp <= 0) {
     knockOut(world, f, who, other, events)
     setState(f, 'stand', { dur: MOUNT.stand })
@@ -425,17 +458,20 @@ const advanceState = (f, who, other, events) => {
   if (f.state === 'attack') {
     const move = MOVES[f.move]
     const cancelAt = move.windup + move.active + move.cancel
-    if (f.buffered && f.t >= cancelAt) startMove(f, nextMove(f, f.buffered))
+    if (f.buffered && f.t >= cancelAt) startMove(f, nextMove(f, f.buffered), f.buffered)
     else if (f.t >= f.dur) setState(f, 'idle')
     return
   }
   if (f.state === 'dodge' && f.t >= f.dur) {
-    if (f.buffered) startMove(f, nextMove(f, f.buffered))
-    else setState(f, 'idle')
+    // a press out of a dodge is a counter, whatever string came before
+    if (f.buffered) {
+      f.chain = 'D'
+      startMove(f, nextMove(f, f.buffered), f.buffered)
+    } else setState(f, 'idle')
     return
   }
   if (f.state === 'hit') {
-    if (f.reaction === 'launch' || f.reaction === 'fling') {
+    if (REACTIONS[f.reaction]?.up) {
       // a launch lasts until you land, then it's a knockdown
       if (f.t >= f.dur && f.y <= 0 && f.vy <= 0) {
         setState(f, 'down', { dur: REACTIONS[f.reaction].down ?? DOWN_S, flat: true })

@@ -1,8 +1,9 @@
 // The CPU for /fight's "vs CPU" mode: an input for fighter `me` each frame, from the world alone.
-// Closes in, circles a bit, throws short strings (L L L, L L H, H H, L H, H L), blocks or dodges some of
-// what it sees coming, backs off for a beat after eating a combo, grabs you when you're floored or
+// Closes in, circles a bit, throws strings (L L L L, L L H H, H H, L H, H L …), blocks or dodges some of
+// what it sees coming — and a dodge usually comes back with a counter (superman punch or flying knee,
+// then the spike) — backs off for a beat after eating a combo, grabs you when you're floored or
 // staggered and pounds. Its memory lives on fighter.ai.
-import { MOUNT, MOVES } from './engine.js'
+import { DODGE, MOUNT, MOVES } from './engine.js'
 
 // KNOB: distance it likes (m), seconds between strings (min–max), chance per second it answers a swing
 // with a block / a dodge, how long it retreats after being knocked down (s), the strings it throws
@@ -11,7 +12,10 @@ const COOL = [0.5, 1.2]
 const BLOCK_RATE = 5
 const DODGE_RATE = 2
 const RETREAT_S = 0.6
-const STRINGS = [['L', 'L', 'L'], ['L', 'L', 'H'], ['H', 'H'], ['L', 'H'], ['L', 'L'], ['H'], ['H', 'L']]
+const STRINGS = [['L', 'L', 'L'], ['L', 'L', 'H'], ['H', 'H'], ['L', 'H'], ['L', 'L'], ['H'], ['H', 'L'], ['L', 'L', 'L', 'L'], ['L', 'L', 'H', 'H']]
+// KNOB: how often a dodge comes back with a counter (0–1), and which
+const COUNTER_RATE = 0.7
+const COUNTERS = ['L', 'H', 'H']
 // KNOB: how often it changes circling direction (s) and how much it strafes vs walks in
 const STRAFE_EVERY = 1.4
 const STRAFE = 0.55
@@ -48,17 +52,17 @@ export const cpuInput = (world, me = 1, dt = 1 / 60, rng = Math.random) => {
   const sx = -tz * ai.side
   const sz = tx * ai.side
 
-  // mid-string: keep feeding the next press at the right moment
-  if (f.state === 'attack' && ai.plan.length) {
-    const move = MOVES[f.move]
-    if (f.t >= move.windup + move.active && !f.buffered) {
+  // mid-string (or mid-dodge, for a counter): keep feeding the next press at the right moment
+  if ((f.state === 'attack' || f.state === 'dodge') && ai.plan.length) {
+    const ready = f.state === 'dodge' ? f.t > DODGE.time * 0.6 : f.t >= MOVES[f.move].windup + MOVES[f.move].active
+    if (ready && !f.buffered) {
       const next = ai.plan.shift()
       if (next === 'L') input.light = true
       else input.heavy = true
     }
     return input
   }
-  if (f.state !== 'attack') ai.plan = []
+  if (f.state !== 'attack' && f.state !== 'dodge') ai.plan = []
 
   if (ai.retreat > 0) {
     input.mx = -tx
@@ -81,6 +85,11 @@ export const cpuInput = (world, me = 1, dt = 1 / 60, rng = Math.random) => {
       input.dodge = true
       input.mx = sx
       input.mz = sz
+      // slip it, then come back in: the knee chains into the spike
+      if (rng() < COUNTER_RATE) {
+        const counter = COUNTERS[Math.floor(rng() * COUNTERS.length)]
+        ai.plan = counter === 'H' ? ['H', 'H'] : ['L']
+      }
       return input
     }
     if (rng() < BLOCK_RATE * dt) {
