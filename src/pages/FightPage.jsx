@@ -1,7 +1,7 @@
 // /fight: two fighters in 3D, one keyboard (or one player vs the CPU). SIFU-ish strings — light/heavy
-// chains, dodge with i-frames, a guard that breaks — on jointed figures. every landed hit plays a random
-// meme sound from the soundboard (src/fx/sfx.js); when a combo ends a Fortnite flint-knock or heavy
-// sniper shot plays with the horse whinny. hidden page: type "fight" anywhere, or `ls -a` + `cd fight`.
+// chains, a throw, dodge with i-frames, a guard that breaks, a ground-and-pound finisher — on jointed
+// figures. the sounds are thuds, smacks, a throw and a slam cut from a Sleeping Dogs clip (src/fx/sfx.js).
+// hidden page: type "fight" anywhere, or `ls -a` + `cd fight`.
 // visiting finds the 'fight' egg.
 // sim: components/fight/engine.js · cpu: ai.js · 3D: scene.js (lazy, needs WebGL) · styles: .fight in site.css
 // design: docs/superpowers/specs/2026-11-29-fight-design.md
@@ -19,20 +19,18 @@ export const KEYS = [
 const START_KEY = 'enter'
 const CLAIMED = new Set([START_KEY, ...KEYS.flatMap((map) => Object.values(map))])
 
-// KNOB: the sounds — guns, bombs and the horse only (all in src/fx/sfx.js). a landed hit picks one of
-// HIT_SOUNDS at random; a block plays BLOCK_SOUND; a guard break GUARD_BREAK; a knockdown adds
-// DOWN_SOUND; a combo ending plays one of FINISHERS plus FINISHER_EXTRA; a KO plays KO_SOUND
-const HIT_SOUNDS = ['flintknock', 'heavysniper', 'shotgun', 'awp', 'deagle', 'pump', 'ak', 'cannon', 'explosion', 'tnt', 'rocket', 'grenade', 'boom', 'horse']
-const BLOCK_SOUND = 'boom'
-const GUARD_BREAK = 'explosion'
-const DOWN_SOUND = 'cannon'
-const FINISHERS = ['flintknock', 'heavysniper']
-const FINISHER_EXTRA = 'horse'
-const KO_SOUND = 'nuke'
+// KNOB: the sounds — all cut from the Sleeping Dogs clip (ids in src/fx/sfx.js). a standing hit picks one
+// of HIT_SOUNDS; a pound one of POUND_SOUNDS; a block plays BLOCK_SOUND; the throw landing THROW_SOUND;
+// a knockdown, a guard break, a grab and the KO play SLAM
+const HIT_SOUNDS = ['thud1', 'thud2', 'thud3']
+const POUND_SOUNDS = ['smack1', 'smack2', 'smack3', 'smack4', 'smack5']
+const BLOCK_SOUND = 'thud1'
+const THROW_SOUND = 'throw'
+const SLAM = 'slam'
 // KNOB: the names over the bars
 const NAMES = { pvp: ['P1', 'P2'], cpu: ['YOU', 'CPU'] }
 // KNOB: what the move is called in the hit flash
-const MOVE_TEXT = { jab: 'jab', cross: 'cross', hook: 'HOOK', uppercut: 'UPPERCUT', kick: 'kick', roundhouse: 'ROUNDHOUSE', sweep: 'sweep' }
+const MOVE_TEXT = { jab: 'jab', cross: 'cross', hook: 'HOOK', uppercut: 'UPPERCUT', kick: 'kick', roundhouse: 'ROUNDHOUSE', sweep: 'sweep', throw: 'THROW', pound: 'pound' }
 
 const random = (list) => list[Math.floor(Math.random() * list.length)]
 
@@ -150,25 +148,30 @@ export default function FightPage() {
         const events = step(world, inputs, dt)
         for (const event of events) {
           if (event.type === 'hit') {
-            playSfx(event.blocked ? BLOCK_SOUND : random(HIT_SOUNDS))
-            sceneApi.burst(event.x, event.y, event.z, event.blocked ? 0.5 : 0.6 + (event.reaction === 'light' ? 0 : 0.5))
+            const pound = event.move === 'pound'
+            playSfx(event.blocked ? BLOCK_SOUND : pound ? random(POUND_SOUNDS) : event.reaction === 'fling' ? THROW_SOUND : random(HIT_SOUNDS))
+            sceneApi.burst(event.x, event.y, event.z, event.blocked ? 0.5 : pound ? 0.7 : 0.6 + (event.reaction === 'light' ? 0 : 0.5))
             if (!event.blocked) {
               setFlash({ text: MOVE_TEXT[event.move], by: event.by, id: now })
               window.clearTimeout(flashTimer)
               flashTimer = window.setTimeout(() => setFlash(null), 500)
             }
           } else if (event.type === 'guardBreak') {
-            playSfx(GUARD_BREAK)
+            playSfx(SLAM)
             toast(`${NAMES[modeRef.current][event.who]}'s guard is gone`)
           } else if (event.type === 'down') {
-            playSfx(DOWN_SOUND)
+            playSfx(SLAM)
             const f = world.fighters[event.who]
             sceneApi.burst(f.x, 0, f.z, 1.4, true)
-          } else if (event.type === 'comboEnd') {
-            playSfx(random(FINISHERS))
-            playSfx(FINISHER_EXTRA)
+          } else if (event.type === 'grab') {
+            playSfx(SLAM)
+            const f = world.fighters[1 - event.by]
+            sceneApi.burst(f.x, 0, f.z, 1.2, true)
+            setFlash({ text: 'GRAB', by: event.by, id: now })
+            window.clearTimeout(flashTimer)
+            flashTimer = window.setTimeout(() => setFlash(null), 500)
           } else if (event.type === 'ko') {
-            playSfx(KO_SOUND)
+            playSfx(SLAM)
             setPhase('over')
             setTally((t) => { const next = [...t]; next[1 - event.who] += 1; return next })
           }
@@ -217,8 +220,8 @@ export default function FightPage() {
       <h1>1v1</h1>
       <p className="fight-intro">
         One keyboard, two fighters. Light and heavy chain into strings; dodge has i-frames; a guard
-        can break. Every hit is a gunshot, a bomb or the horse; a finished combo is a flint-knock or a
-        heavy sniper, plus the horse again. <kbd>M</kbd> mutes.
+        can break. Kick into a throw; heavy on a floored or staggered body climbs on top and lights
+        pound. The thuds, smacks and slams are from a Sleeping Dogs clip. <kbd>M</kbd> mutes.
       </p>
       <div className="fight-bar">
         <div className="fight-modes" role="group" aria-label="Mode">
@@ -263,7 +266,8 @@ export default function FightPage() {
       <dl className="fight-keys">
         <div><dt>{names[0]}</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd> light · <kbd>E</kbd> heavy · <kbd>R</kbd> block · <kbd>F</kbd> dodge</dd></div>
         {mode === 'pvp' && <div><dt>{names[1]}</dt><dd><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> move · <kbd>U</kbd> light · <kbd>I</kbd> heavy · <kbd>O</kbd> block · <kbd>P</kbd> dodge</dd></div>}
-        <div><dt>strings</dt><dd>L L L hook · L L H uppercut (launch) · H H roundhouse (knockdown) · L H sweep (low) · press the next one during the swing</dd></div>
+        <div><dt>strings</dt><dd>L L L hook · L L H uppercut (launch) · H H roundhouse (knockdown) · L H sweep (low) · H L throw (flies, beats a block) · press the next one during the swing</dd></div>
+        <div><dt>finisher</dt><dd>heavy on a floored or staggered body = the mount · mash light to pound (6 max) · it ends on its own</dd></div>
         <div><dt>both</dt><dd><kbd>Enter</kbd> start / rematch · dodge through a swing to slip it · block eats the thin bar; empty it and you're open</dd></div>
       </dl>
       <p className="fight-touch">Keyboard only. Sorry, phone.</p>

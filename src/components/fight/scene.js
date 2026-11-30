@@ -12,6 +12,8 @@ import { ARENA_R, animOf } from './engine.js'
 // KNOB: camera — field of view, how far it sits for a given gap between fighters, height, how fast it follows
 const FOV = 40
 const CAM = { base: 3.4, perGap: 0.95, min: 3.8, max: 8.5, height: 1.45, rise: 0.16, follow: 4.5 }
+// KNOB: the camera in the mount — how far out, how high, where on the pinned body it looks (m)
+const CAM_MOUNT = { dist: 2.6, height: 0.9, lookY: 0.4 }
 // KNOB: how fast joints ease toward the pose they want (1/s). higher = snappier, lower = floatier
 const JOINT_RATE = 26
 // KNOB: figure proportions (m)
@@ -52,6 +54,9 @@ const IDLE = P({
 const BLOCK = P({ ...IDLE, y: -0.07, lean: 0.14, lSwing: 1.35, lOut: 0.05, lElbow: 2.5, rSwing: 1.2, rOut: 0.1, rElbow: 2.6, headNod: 0.2 })
 const CROUCH = P({ ...IDLE, y: -0.42, lean: 0.9, lKnee: 1.7, rKnee: 1.7, lLegSwing: 0.9, rLegSwing: 0.6, lSwing: 0.4, rSwing: 0.4, lElbow: 2.6, rElbow: 2.6, headNod: 0.4 })
 const LYING = P({ y: -0.78, lying: 1, lSwing: 0.4, rSwing: 0.4, lOut: 0.5, rOut: 0.5, lElbow: 0.4, rElbow: 0.4, lLegSwing: 0.15, rLegSwing: 0.1, lKnee: 0.3, rKnee: 0.2, headNod: -0.3 })
+// KNOB: on the back with the arms up (pinned), and kneeling over someone (the mount)
+const PINNED = P({ ...LYING, lSwing: 1.3, rSwing: 1.1, lOut: 0.3, rOut: 0.35, lElbow: 1.5, rElbow: 1.7, lKnee: 0.8, rKnee: 0.5, lLegSwing: 0.4, rLegSwing: 0.2, headNod: -0.1 })
+const MOUNT = P({ y: -0.44, lean: 0.45, lLegSwing: 0.1, rLegSwing: 0.1, lLegOut: 0.6, rLegOut: 0.6, lKnee: 1.6, rKnee: 1.6, lSwing: 0.9, rSwing: 0.9, lElbow: 1.9, rElbow: 1.9, headNod: 0.45 })
 
 // KNOB: the moves' key poses. each attack is a list of [at, pose] with `at` in 0–1 of the move; W/A mark
 // the end of the windup and of the active window (filled in from the engine's phases)
@@ -94,6 +99,12 @@ const ATTACKS = {
     [A, P({ ...IDLE, twist: -1.2, chestTwist: -0.5, lean: -0.5, roll: 0.5, rLegSwing: 1.5, rLegOut: 1.3, rKnee: 0.1, lKnee: 0.3, rSwing: -0.8, rOut: 1.3, rElbow: 0.5, lSwing: 1.2, lOut: 0.6, lElbow: 1.0 })],
     [1, IDLE],
   ],
+  throw: [
+    [0, IDLE],
+    [W, P({ ...IDLE, lean: 0.35, twist: 0.2, lSwing: 1.35, rSwing: 1.35, lOut: 0.3, rOut: 0.3, lElbow: 0.5, rElbow: 0.5, lKnee: 0.5, rKnee: 0.4, y: -0.08 })],
+    [A, P({ ...IDLE, twist: -1.5, chestTwist: -0.7, lean: 0.1, roll: 0.35, lSwing: 2.2, rSwing: 2.0, lOut: 0.9, rOut: 0.6, lElbow: 0.15, rElbow: 0.2, rLegSwing: -0.5, lKnee: 0.6, rKnee: 0.2, y: -0.04 })],
+    [1, IDLE],
+  ],
   sweep: [
     [0, IDLE],
     [W, P({ ...CROUCH, twist: 1.0, rLegSwing: -0.3, rKnee: 0.3, lKnee: 2.0, lLegSwing: 1.4, y: -0.55 })],
@@ -114,6 +125,16 @@ const CLIPS = {
   ko: [[0, IDLE], [0.18, P({ ...IDLE, lean: -0.5, headNod: -0.6, lSwing: 0.3, rSwing: 0.2, lOut: 0.6, rOut: 0.7, lElbow: 0.9, rElbow: 0.9, lKnee: 0.9, rKnee: 0.7, y: -0.1 })], [0.6, P({ ...LYING, y: -0.74, lying: 0.95 })], [0.72, P({ ...LYING, y: -0.8 })], [1, LYING]],
   stagger: [[0, P({ ...IDLE, lean: 0.4, headNod: 0.5, lSwing: -0.2, rSwing: -0.3, lElbow: 0.6, rElbow: 0.5, lKnee: 0.5, rKnee: 0.5, y: -0.1 })], [0.5, P({ ...IDLE, lean: -0.1, roll: 0.3, headNod: 0.3, lSwing: -0.1, rSwing: 0.1, lElbow: 0.7, rElbow: 0.6, lKnee: 0.6, rKnee: 0.4, y: -0.12 })], [1, P({ ...IDLE, lean: 0.3, roll: -0.2, headNod: 0.4, lSwing: 0.2, rSwing: 0.1, lElbow: 1.0, rElbow: 0.8, y: -0.08 })]],
   dodge: [[0, IDLE], [0.3, CROUCH], [0.7, P({ ...CROUCH, y: -0.3, lean: 0.5 })], [1, IDLE]],
+  // thrown: tumble through the air, land on the back
+  hit_fling: [[0, IDLE], [0.3, P({ ...REST, lean: -1.6, chestLean: -0.3, headNod: -0.5, lSwing: 2.0, rSwing: 1.8, lOut: 1.0, rOut: 1.0, lElbow: 0.6, rElbow: 0.6, lLegSwing: 0.8, rLegSwing: 1.0, lKnee: 0.8, rKnee: 0.9 })], [1, P({ ...LYING, y: -0.6, lying: 0.9 })]],
+  // the mount: reach down and drop onto them, kneel, alternate punches, then stand back up
+  grab: [[0, IDLE], [0.5, P({ ...IDLE, lean: 0.6, y: -0.2, lSwing: 1.5, rSwing: 1.5, lElbow: 0.3, rElbow: 0.3, lOut: 0.25, rOut: 0.25, lKnee: 0.9, rKnee: 0.9 })], [1, MOUNT]],
+  mount: [[0, MOUNT], [1, MOUNT]],
+  pound_l: [[0, MOUNT], [0.4, P({ ...MOUNT, lean: 0.95, twist: 0.3, chestTwist: 0.35, lSwing: 1.9, lOut: 0.05, lElbow: 0.1, rSwing: 0.6, rElbow: 2.2, headNod: 0.6 })], [0.7, P({ ...MOUNT, lean: 0.4, twist: -0.1, lSwing: -0.3, lElbow: 1.4, lOut: 0.5 })], [1, MOUNT]],
+  pound_r: [[0, MOUNT], [0.4, P({ ...MOUNT, lean: 0.95, twist: -0.3, chestTwist: -0.35, rSwing: 1.9, rOut: 0.05, rElbow: 0.1, lSwing: 0.6, lElbow: 2.2, headNod: 0.6 })], [0.7, P({ ...MOUNT, lean: 0.4, twist: 0.1, rSwing: -0.3, rElbow: 1.4, rOut: 0.5 })], [1, MOUNT]],
+  pinned: [[0, PINNED], [1, PINNED]],
+  stand: [[0, MOUNT], [0.5, CROUCH], [1, IDLE]],
+  ko_flat: [[0, PINNED], [0.4, LYING], [1, LYING]],
 }
 
 const easeOut = (t) => 1 - (1 - t) ** 3
@@ -151,6 +172,7 @@ const targetPose = (f, time) => {
   if (ATTACKS[anim]) return sample(ATTACKS[anim], k, phases)
   if (CLIPS[anim]) return sample(CLIPS[anim], k, phases)
   if (anim === 'block') return { ...BLOCK, y: BLOCK.y + Math.sin(time * 2.2) * 0.006 }
+  if (anim === 'mount') return { ...MOUNT, chestLean: Math.sin(time * 3) * 0.05, y: MOUNT.y + Math.sin(time * 3) * 0.01 }
   if (anim === 'walk') {
     const speed = Math.hypot(f.moveRel.f, f.moveRel.s)
     const s = Math.sin(f.walkPhase)
@@ -388,9 +410,17 @@ export function createFightScene(container) {
     tmp.set(camPos.x - mx, 0, camPos.z - mz)
     if (tmp.x * px + tmp.z * pz < 0) side = -1
     else side = 1
-    const distance = Math.max(CAM.min, Math.min(CAM.max, CAM.base + gap * CAM.perGap))
-    wantPos.set(mx + px * side * distance, CAM.height + distance * CAM.rise + Math.max(a.y, b.y) * 0.3, mz + pz * side * distance)
-    wantLook.set(mx, 0.95 + Math.max(a.y, b.y) * 0.4, mz)
+    const mounting = world.fighters.find((f) => f.state === 'grab' || f.state === 'mount' || f.state === 'pound')
+    if (mounting) {
+      // low and close on the pinned body
+      const victim = world.fighters[1 - world.fighters.indexOf(mounting)]
+      wantPos.set(victim.x + px * side * CAM_MOUNT.dist, CAM_MOUNT.height, victim.z + pz * side * CAM_MOUNT.dist)
+      wantLook.set(victim.x, CAM_MOUNT.lookY, victim.z)
+    } else {
+      const distance = Math.max(CAM.min, Math.min(CAM.max, CAM.base + gap * CAM.perGap))
+      wantPos.set(mx + px * side * distance, CAM.height + distance * CAM.rise + Math.max(a.y, b.y) * 0.3, mz + pz * side * distance)
+      wantLook.set(mx, 0.95 + Math.max(a.y, b.y) * 0.4, mz)
+    }
     const follow = 1 - Math.exp(-dt * CAM.follow)
     camPos.lerp(wantPos, follow)
     camLook.lerp(wantLook, follow)

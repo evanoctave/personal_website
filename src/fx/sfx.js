@@ -40,6 +40,18 @@ export const SFX = {
   ak: { label: 'ak-47', words: ['akfortyseven', 'rifle'], pop: 'brrrt', shake: true, yt: 'GAWKHBycWvQ' },
   rocket: { label: 'rocket launcher', words: ['rocket', 'rpg'], pop: 'RPG', shake: true, yt: 'bAm42Cjd-SQ' },
   cannon: { label: 'cannon', words: ['cannon'], pop: 'BOOM', shake: true, yt: 'WdFxHb9wpW8' },
+  // the fight's own hits (2026-11-30): cut from a Sleeping Dogs TikTok (tt = the video id). thud = a
+  // standing punch, smack = a ground-and-pound punch, throw = a body flung, slam = a body hitting the floor
+  thud1: { label: 'thud', words: ['thud'], pop: 'thud', tt: '7713833748785155358' },
+  thud2: { label: 'thud 2', words: ['thudd'], pop: 'thud', tt: '7713833748785155358' },
+  thud3: { label: 'thud 3', words: ['thuddd'], pop: 'thud', tt: '7713833748785155358' },
+  throw: { label: 'throw', words: ['throw', 'yeet'], pop: 'YEET', shake: true, tt: '7713833748785155358' },
+  slam: { label: 'slam', words: ['slam'], pop: 'SLAM', shake: true, tt: '7713833748785155358' },
+  smack1: { label: 'smack', words: ['smack'], pop: 'smack', tt: '7713833748785155358' },
+  smack2: { label: 'smack 2', words: ['smackk'], pop: 'smack', tt: '7713833748785155358' },
+  smack3: { label: 'smack 3', words: ['smackkk'], pop: 'smack', tt: '7713833748785155358' },
+  smack4: { label: 'smack 4', words: ['whap'], pop: 'whap', tt: '7713833748785155358' },
+  smack5: { label: 'smack 5', words: ['whapp'], pop: 'whap', tt: '7713833748785155358' },
 }
 
 for (const [id, sound] of Object.entries(SFX)) sound.src = `/sfx/${id}.mp3`

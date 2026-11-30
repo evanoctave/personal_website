@@ -110,3 +110,53 @@ Guns, bombs and the horse only (changed 2026-11-30; the first cut drew from the 
 
 No touch controls (desktop keyboard thing; phone shows a note). No online. No imported rigs or
 motion capture; all poses are hand-set numbers. No parry.
+
+## Addendum 2026-11-30: throw, mount finisher, clip sounds
+
+Modelled on a Sleeping Dogs (Definitive Edition) TikTok (Wei Shen vs three thugs in an alley, 21 s):
+standing trades with bassy thuds (1–7 s), a throw that sends a body ~3 m (4.5 s), a grab → trip →
+mount with ~7 ground punches, camera low and close, wet mid-range smacks (9–19 s).
+
+### Throw — `H L`
+
+Kick, then `throw`: windup 0.18 s, active 0.08, recover 0.5, reach 1.0 m, lunge 0.25, damage 14,
+hitstop 0.12. A grab, so a block doesn't stop it (`grab: true` skips the block branch; a dodge's
+i-frames still do). Reaction `fling`: 16 m/s shove (decays like every push, ≈2.7 m), 3 m/s up, no
+control until landing, then down for 1.3 s (`REACTIONS.fling.down`). Pose: both arms reach, then
+the hips whip round and the arms sweep across. Sound `throw`. Shake 0.6.
+
+### Mount finisher
+
+Heavy while the other is **staggered** (guard broke) or **down**, within 1.25 m (also allowed out of a swing's recovery, so a knockdown flows into it), starts `grab`
+(0.35 s): the attacker slides onto the other, who becomes `pinned` (on the back, arms up, no input,
+can't be hit by normal moves). Then the attacker is in `mount` (kneeling over them). Each light press
+there is a `pound` (0.25 s, lands at 40 %, 5 damage, unblockable, counts toward the combo, hitstop
+0.06, shake 0.35); left and right alternate. The mount ends after 6 pounds, or 2 s without one: the
+attacker goes `stand` (0.4 s, kneel → crouch → idle), the other goes `down` (0.9 s) then gets up.
+Events: `grab { by }`, `hit { move: 'pound', reaction: 'pound' }`, `mountEnd { by }`. A KO mid-mount
+ends the round as usual; the pinned loser stays flat (`ko` with `flat: true` → clip `ko_flat`).
+CPU: heavy when you're floored or staggered in reach; mashes light in mount; does nothing pinned.
+
+Camera during grab/mount/pound: 2.6 m out, 0.9 m up, looking at the pinned body (`CAM.mount`).
+
+Bodies in grab/mount/pound/pinned are "floored" for the overlap push (they're meant to overlap).
+Lock-on turning is off while pinned.
+
+### Sounds — from the clip only
+
+Ten clips cut from the TikTok's audio (0.4 s, 4 ms fade in, 100 ms fade out, loudnorm −14 LUFS,
+mono 96k mp3) into `public/sfx/`: `thud1 thud2 thud3` (standing hits, 1.0 / 2.4 / 3.6 s), `throw`
+(4.5 s), `slam` (6.5 s), `smack1`–`smack5` (ground punches, 12.8 / 13.7 / 16.9 / 17.9 / 18.5 s). There's
+a little music under each; accepted. All in `SFX` so the soundboard has them (source `tt`, not `yt`).
+
+| event | sound |
+|---|---|
+| hit, standing, not blocked | random `thud1-3` |
+| hit, blocked | `thud1` |
+| hit, `pound` | random `smack1-5` |
+| `throw` lands | `throw` |
+| `down`, `guardBreak`, `grab` | `slam` |
+| `ko` | `slam` |
+| `comboEnd` | nothing |
+
+Guns, bombs and the horse are out of /fight (still on the soundboard).

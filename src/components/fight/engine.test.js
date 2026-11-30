@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ARENA_R, MAX_GUARD, MAX_HP, MOVES, REACTIONS, animOf, createWorld, startRound, step } from './engine.js'
+import { ARENA_R, MAX_GUARD, MAX_HP, MOUNT, MOVES, REACTIONS, animOf, createWorld, startRound, step } from './engine.js'
 
 const idle = { mx: 0, mz: 0, light: false, heavy: false, block: false, dodge: false }
 const run = (world, inputs, seconds) => {
@@ -125,6 +125,7 @@ describe('fight engine', () => {
     expect(hits(events)[0]).toMatchObject({ move: 'kick', blocked: true })
     expect(world.fighters[1].hp).toBe(MAX_HP)
     expect(world.fighters[1].guard).toBeCloseTo(MAX_GUARD - MOVES.kick.guard, 5)
+    run(world, guard, 0.5) // let the string forget the kick, or L would be the throw
     world.fighters[1].guard = 5
     const more = [...step(world, [{ ...idle, light: true }, { ...idle, block: true }], 1 / 60), ...run(world, guard, 0.2)]
     expect(more.find((e) => e.type === 'guardBreak')).toEqual({ type: 'guardBreak', who: 1 })
@@ -190,5 +191,107 @@ describe('fight engine', () => {
     expect(a.phases[0]).toBeLessThan(a.phases[1])
     expect(animOf(world.fighters[1]).anim).toBe('idle')
     expect(Object.keys(REACTIONS)).toContain('launch')
+  })
+})
+
+describe('throw and mount (2026-11-30 addendum)', () => {
+  it('H L is kick then throw: the other flies, lands down for longer, and a block does not stop it', () => {
+    const world = closeUp(1.2)
+    const b = world.fighters[1]
+    const events = []
+    events.push(...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.4))
+    const x0 = b.x
+    events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.55))
+    expect(hits(events).map((e) => e.move)).toEqual(['kick', 'throw'])
+    expect(hits(events)[1].reaction).toBe('fling')
+    expect(b.y).toBeGreaterThan(0.2)
+    events.push(...run(world, [idle, idle], 0.8))
+    expect(b.x - x0).toBeGreaterThan(1.5)
+    expect(b.state).toBe('down')
+    expect(events.find((e) => e.type === 'down')).toEqual({ type: 'down', who: 1 })
+    // a guard up does nothing against a grab
+    const guarded = closeUp(1.2)
+    const guard = [idle, { ...idle, block: true }]
+    run(guarded, guard, 0.2)
+    const more = [...step(guarded, [{ ...idle, heavy: true }, guard[1]], 1 / 60), ...run(guarded, guard, 0.4)]
+    more.push(...step(guarded, [{ ...idle, light: true }, guard[1]], 1 / 60), ...run(guarded, guard, 0.3))
+    expect(hits(more).map((e) => e.move)).toEqual(['kick', 'throw'])
+    expect(hits(more)[1].blocked).toBe(false)
+    expect(guarded.fighters[1].hp).toBe(MAX_HP - MOVES.throw.damage)
+  })
+
+  const floored = () => {
+    const world = closeUp(1.2)
+    press(world, 0, { heavy: true })
+    run(world, [idle, idle], 0.4)
+    press(world, 0, { heavy: true })
+    run(world, [idle, idle], 0.6)
+    expect(world.fighters[1].state).toBe('down')
+    return world
+  }
+
+  it('heavy on a floored body is a grab into a mount; lights there pound, and it ends after a quiet 2 s', () => {
+    const world = floored()
+    const [a, b] = world.fighters
+    const events = [...press(world, 0, { heavy: true })]
+    expect(events).toEqual([{ type: 'grab', by: 0 }])
+    expect(a.state).toBe('grab')
+    expect(b.state).toBe('pinned')
+    events.push(...run(world, [idle, idle], 0.4))
+    expect(a.state).toBe('mount')
+    expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.4)
+    const hp = b.hp
+    for (let i = 0; i < 3; i += 1) events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
+    const pounds = hits(events).filter((e) => e.move === 'pound')
+    expect(pounds).toHaveLength(3)
+    expect(pounds[0]).toMatchObject({ by: 0, reaction: 'pound', blocked: false })
+    expect(b.hp).toBe(hp - 3 * MOUNT.damage)
+    expect(a.combo.hits).toBeGreaterThanOrEqual(3) // the kick and roundhouse may still be in the string
+    // the pinned one can't do anything
+    events.push(...run(world, [idle, { ...idle, light: true, dodge: true, mx: 1 }], 0.1))
+    expect(b.state).toBe('pinned')
+    events.push(...run(world, [idle, idle], 2.1))
+    expect(events.find((e) => e.type === 'mountEnd')).toEqual({ type: 'mountEnd', by: 0 })
+    expect(['stand', 'idle']).toContain(a.state)
+    expect(b.state).toBe('down')
+    run(world, [idle, idle], 2)
+    expect(a.state).toBe('idle')
+    expect(b.state).toBe('idle')
+  })
+
+  it('six pounds end the mount; a KO in the mount leaves the loser flat', () => {
+    const world = floored()
+    const [a, b] = world.fighters
+    const events = [...press(world, 0, { heavy: true }), ...run(world, [idle, idle], 0.4)]
+    for (let i = 0; i < 8; i += 1) events.push(...press(world, 0, { light: true }), ...run(world, [idle, idle], 0.3))
+    expect(hits(events).filter((e) => e.move === 'pound')).toHaveLength(MOUNT.maxPounds)
+    expect(events.filter((e) => e.type === 'mountEnd')).toHaveLength(1)
+    expect(a.state).not.toBe('mount')
+    const ko = floored()
+    ko.fighters[1].hp = 4
+    const end = [...press(ko, 0, { heavy: true }), ...run(ko, [idle, idle], 0.4), ...press(ko, 0, { light: true }), ...run(ko, [idle, idle], 0.3)]
+    expect(end.find((e) => e.type === 'ko')).toEqual({ type: 'ko', who: 1, flat: true })
+    expect(ko.phase).toBe('over')
+    expect(animOf(ko.fighters[1]).anim).toBe('ko_flat')
+  })
+
+  it('heavy on a staggered guard also grabs; the renderer gets the new clip names', () => {
+    const world = closeUp(1.0)
+    world.fighters[1].guard = 3
+    const guard = [idle, { ...idle, block: true }]
+    run(world, guard, 0.2)
+    const events = [...step(world, [{ ...idle, light: true }, guard[1]], 1 / 60), ...run(world, guard, 0.4)]
+    expect(world.fighters[1].state).toBe('stagger')
+    events.push(...press(world, 0, { heavy: true }))
+    expect(events.find((e) => e.type === 'grab')).toEqual({ type: 'grab', by: 0 })
+    expect(animOf(world.fighters[0]).anim).toBe('grab')
+    expect(animOf(world.fighters[1]).anim).toBe('pinned')
+    run(world, [idle, idle], 0.4)
+    expect(animOf(world.fighters[0]).anim).toBe('mount')
+    press(world, 0, { light: true })
+    expect(animOf(world.fighters[0]).anim).toBe('pound_l')
+    run(world, [idle, idle], 0.4)
+    press(world, 0, { light: true })
+    expect(animOf(world.fighters[0]).anim).toBe('pound_r')
   })
 })

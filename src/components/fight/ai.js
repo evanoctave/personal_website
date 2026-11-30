@@ -1,7 +1,8 @@
 // The CPU for /fight's "vs CPU" mode: an input for fighter `me` each frame, from the world alone.
-// Closes in, circles a bit, throws short strings (L L L, L L H, H H, L H), blocks or dodges some of
-// what it sees coming, backs off for a beat after eating a combo. Its memory lives on fighter.ai.
-import { MOVES } from './engine.js'
+// Closes in, circles a bit, throws short strings (L L L, L L H, H H, L H, H L), blocks or dodges some of
+// what it sees coming, backs off for a beat after eating a combo, grabs you when you're floored or
+// staggered and pounds. Its memory lives on fighter.ai.
+import { MOUNT, MOVES } from './engine.js'
 
 // KNOB: distance it likes (m), seconds between strings (min–max), chance per second it answers a swing
 // with a block / a dodge, how long it retreats after being knocked down (s), the strings it throws
@@ -10,7 +11,7 @@ const COOL = [0.5, 1.2]
 const BLOCK_RATE = 5
 const DODGE_RATE = 2
 const RETREAT_S = 0.6
-const STRINGS = [['L', 'L', 'L'], ['L', 'L', 'H'], ['H', 'H'], ['L', 'H'], ['L', 'L'], ['H']]
+const STRINGS = [['L', 'L', 'L'], ['L', 'L', 'H'], ['H', 'H'], ['L', 'H'], ['L', 'L'], ['H'], ['H', 'L']]
 // KNOB: how often it changes circling direction (s) and how much it strafes vs walks in
 const STRAFE_EVERY = 1.4
 const STRAFE = 0.55
@@ -21,7 +22,12 @@ export const cpuInput = (world, me = 1, dt = 1 / 60, rng = Math.random) => {
   const f = world.fighters[me]
   const other = world.fighters[1 - me]
   const input = { mx: 0, mz: 0, light: false, heavy: false, block: false, dodge: false }
-  if (world.phase !== 'fight' || f.state === 'ko' || other.state === 'ko') return input
+  if (world.phase !== 'fight' || f.state === 'ko' || other.state === 'ko' || f.state === 'pinned') return input
+  // on top: mash
+  if (f.state === 'mount' || f.state === 'pound') {
+    input.light = true
+    return input
+  }
 
   const ai = f.ai
   ai.cool = Math.max(0, ai.cool - dt)
@@ -58,6 +64,14 @@ export const cpuInput = (world, me = 1, dt = 1 / 60, rng = Math.random) => {
     input.mx = -tx
     input.mz = -tz
     input.block = d < REACH + 0.4
+    return input
+  }
+
+  // they're floored or wide open and in reach: the grab
+  const free = f.state === 'idle' || f.state === 'walk' || f.state === 'block' || (f.state === 'attack' && f.t >= MOVES[f.move].windup + MOVES[f.move].active)
+  if ((other.state === 'down' || other.state === 'stagger') && d <= MOUNT.reach && free) {
+    ai.plan = []
+    input.heavy = true
     return input
   }
 

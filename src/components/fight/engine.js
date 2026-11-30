@@ -6,7 +6,8 @@
 // createWorld() → world. startRound(world) puts both up. step(world, inputs, dt) advances time and
 // returns the events: { type: 'hit', by, move, reaction, blocked, x, y, z } · { type: 'guardBreak', who }
 // · { type: 'dodged', who } · { type: 'dodge', who } · { type: 'down', who } · { type: 'comboEnd', by, hits }
-// · { type: 'ko', who }. inputs is [p1, p2], each { mx, mz, light, heavy, block, dodge }: mx/mz a
+// · { type: 'ko', who, flat? } · { type: 'grab', by } · { type: 'mountEnd', by }. a hit with move 'pound' is a
+// ground punch in the mount (see MOUNT). inputs is [p1, p2], each { mx, mz, light, heavy, block, dodge }: mx/mz a
 // world-space move direction (-1..1), light/heavy/dodge true on the frame the key went down, block
 // true while held.
 //
@@ -55,7 +56,14 @@ export const REACTIONS = {
   knockback: { stun: 0.6, push: 5 },
   launch: { stun: 0.5, push: 1.5, up: 4.6 }, // lands into a knockdown
   knockdown: { stun: 0.4, push: 2.6 }, // straight to the floor
+  fling: { stun: 0.5, push: 16, up: 3.5, down: 1.3 }, // thrown: flies, lands into a long knockdown
+  pound: { stun: 0 }, // a ground punch on a pinned body: no movement
 }
+
+// KNOB: the mount finisher — grab reach (m), grab length (s), one pound (s, lands at 40%), pound damage,
+// pounds before it ends, how long without a pound ends it (s), standing back up (s), hitstop, shake
+export const MOUNT = { reach: 1.25, grab: 0.35, pound: 0.25, damage: 5, maxPounds: 6, idle: 2.0, stand: 0.4, hitstop: 0.06, shake: 0.35 }
+const MOUNT_OFFSET = -0.25 // where the attacker kneels: past the pinned hips, over the chest (negative = beyond them)
 
 // KNOB: the moves. times in s (windup → active → recover); `cancel` = s after the active window opens
 // when a buffered next press fires (the chain flow). reach = max centre-to-centre distance that connects
@@ -68,6 +76,8 @@ export const MOVES = {
   kick: { chain: 'H', windup: 0.16, active: 0.09, recover: 0.34, cancel: 0.16, damage: 9, guard: 14, reach: 1.45, lunge: 0.3, reaction: 'heavy', hitstop: 0.07 },
   roundhouse: { chain: 'HH', windup: 0.22, active: 0.1, recover: 0.5, cancel: 0.3, damage: 16, guard: 22, reach: 1.5, lunge: 0.4, reaction: 'knockdown', hitstop: 0.11 },
   sweep: { chain: 'LH', windup: 0.16, active: 0.1, recover: 0.42, cancel: 0.24, damage: 8, guard: 20, reach: 1.3, lunge: 0.2, reaction: 'knockdown', low: true, hitstop: 0.08 },
+  // a grab: a block doesn't stop it (a dodge still does). shake overrides the damage-based default
+  throw: { chain: 'HL', windup: 0.18, active: 0.08, recover: 0.5, cancel: 0.4, damage: 14, guard: 30, reach: 1.15, lunge: 0.25, reaction: 'fling', hitstop: 0.12, grab: true, shake: 0.6 },
 }
 const BY_CHAIN = Object.fromEntries(Object.entries(MOVES).map(([id, move]) => [move.chain, id]))
 export const moveLength = (move) => move.windup + move.active + move.recover
@@ -78,7 +88,7 @@ const makeFighter = (x, facing) => ({
   facing,
   hp: MAX_HP,
   guard: MAX_GUARD,
-  state: 'idle', // idle | walk | block | attack | dodge | hit | down | getup | stagger | ko
+  state: 'idle', // idle | walk | block | attack | dodge | hit | down | getup | stagger | ko | grab | mount | pound | pinned | stand
   move: null,
   reaction: null,
   t: 0, // seconds in the current state
@@ -93,6 +103,8 @@ const makeFighter = (x, facing) => ({
   walkPhase: 0,
   moveRel: { f: 0, s: 0 }, // movement relative to facing (forward, sideways) for the walk animation
   combo: { hits: 0, timer: 0 },
+  pounds: 0, // ground punches thrown in the current mount
+  flat: false, // KO'd while pinned: stays on the floor
   ai: { cool: 0.8, plan: [], side: 1, retreat: 0, strafe: 0 },
 })
 
@@ -131,18 +143,47 @@ const startMove = (f, id) => {
   f.buffered = null
 }
 
+const startPound = (f) => {
+  setState(f, 'pound', { dur: MOUNT.pound, pounds: f.pounds + 1 })
+  f.buffered = null
+}
+
 // what the next press would do given the current string
 export const nextMove = (f, button) => BY_CHAIN[f.chain + button] ?? BY_CHAIN[button]
 
 const canAct = (f) => f.state === 'idle' || f.state === 'walk' || f.state === 'block'
+// on the floor, or on top of someone on the floor: no lock-on turning, no overlap push
+const floored = (f) => f.state === 'ko' || f.state === 'down' || f.state === 'pinned' || f.state === 'grab' || f.state === 'mount' || f.state === 'pound'
+const grabbable = (other) => other.state === 'down' || other.state === 'stagger'
 
 const dist = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
 const angleTo = (a, b) => Math.atan2(b.z - a.z, b.x - a.x)
 const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
-const applyInput = (f, input, events, who) => {
+const applyInput = (f, input, events, who, other) => {
+  // in the mount: light is a pound (one at a time), nothing else
+  if (f.state === 'mount') {
+    if (input.light) startPound(f)
+    return
+  }
+  // mashing mid-pound: the next one is queued
+  if (f.state === 'pound') {
+    if (input.light) f.buffered = 'L'
+    return
+  }
   if (!canAct(f) && f.state !== 'attack' && f.state !== 'dodge') return
   const button = input.light ? 'L' : input.heavy ? 'H' : null
+
+  // heavy on a floored or staggered body: the grab into the mount (also out of a swing's recovery)
+  const recovering = f.state === 'attack' && f.t >= MOVES[f.move].windup + MOVES[f.move].active
+  if (input.heavy && (canAct(f) || recovering) && grabbable(other) && dist(f, other) <= MOUNT.reach) {
+    setState(f, 'grab', { dur: MOUNT.grab, pounds: 0 })
+    f.chain = ''
+    f.buffered = null
+    setState(other, 'pinned')
+    events.push({ type: 'grab', by: who })
+    return
+  }
 
   // attacks: now if free, buffered if mid-move (fires at the cancel point)
   if (button) {
@@ -183,7 +224,7 @@ const applyInput = (f, input, events, who) => {
 const moveFighter = (f, other, input) => {
   const toOther = angleTo(f, other)
   // lock-on: always square up, smoothly, unless flat on the floor
-  if (f.state !== 'down' && f.state !== 'ko' && f.state !== 'getup') {
+  if (!floored(f) && f.state !== 'getup') {
     const delta = wrap(toOther - f.facing)
     f.facing = wrap(f.facing + Math.max(-TURN * H, Math.min(TURN * H, delta)))
   }
@@ -214,6 +255,26 @@ const moveFighter = (f, other, input) => {
       tx = Math.cos(f.facing) * v
       tz = Math.sin(f.facing) * v
     }
+  }
+  if (f.state === 'grab' || f.state === 'mount' || f.state === 'pound') {
+    // slide onto them during the grab, then stay put
+    const gx = other.x - Math.cos(f.facing) * MOUNT_OFFSET
+    const gz = other.z - Math.sin(f.facing) * MOUNT_OFFSET
+    const k = f.state === 'grab' ? Math.min(1, H / Math.max(H, MOUNT.grab - f.t)) : 1
+    f.x += (gx - f.x) * k
+    f.z += (gz - f.z) * k
+    f.vx = 0
+    f.vz = 0
+    f.pushX = 0
+    f.pushZ = 0
+    return
+  }
+  if (f.state === 'pinned') {
+    f.vx = 0
+    f.vz = 0
+    f.pushX = 0
+    f.pushZ = 0
+    return
   }
   if (f.state === 'dodge' && f.t < DODGE.time) {
     // ease out: fast at first
@@ -259,7 +320,7 @@ const tryHit = (world, f, who, other, events) => {
   if (f.hitDone || other.state === 'ko') return
   const inActive = f.t >= move.windup && f.t < move.windup + move.active
   if (!inActive) return
-  if (other.state === 'down' || other.state === 'getup') return
+  if (other.state === 'down' || other.state === 'getup' || other.state === 'pinned') return
   if (dist(f, other) > move.reach) return
   if (!inFront(f, other)) return
   // airborne targets can still be hit (juggles), but a low sweep can't reach them
@@ -271,7 +332,7 @@ const tryHit = (world, f, who, other, events) => {
     return
   }
 
-  const blocked = other.state === 'block' && inFront(other, f)
+  const blocked = !move.grab && other.state === 'block' && inFront(other, f)
   const dir = { x: Math.cos(f.facing), z: Math.sin(f.facing) }
   const spot = { x: other.x, y: 1.35 + other.y, z: other.z }
   world.hitstop = Math.max(world.hitstop, blocked ? move.hitstop * 0.5 : move.hitstop)
@@ -299,16 +360,11 @@ const tryHit = (world, f, who, other, events) => {
   if (reaction.up) other.vy = reaction.up
   f.combo.hits += 1
   f.combo.timer = COMBO_WINDOW
-  world.shake = Math.max(world.shake, move.damage / 40)
+  world.shake = Math.max(world.shake, move.shake ?? move.damage / 40)
   events.push({ type: 'hit', by: who, move: f.move, reaction: move.reaction, blocked: false, ...spot })
 
   if (other.hp <= 0) {
-    setState(other, 'ko')
-    world.phase = 'over'
-    world.winner = who
-    events.push({ type: 'ko', who: 1 - who })
-    events.push({ type: 'comboEnd', by: who, hits: f.combo.hits })
-    f.combo = { hits: 0, timer: 0 }
+    knockOut(world, f, who, other, events)
     return
   }
   if (move.reaction === 'knockdown') {
@@ -319,7 +375,40 @@ const tryHit = (world, f, who, other, events) => {
   }
 }
 
-const advanceState = (f, who, events) => {
+const knockOut = (world, f, who, other, events) => {
+  const flat = other.state === 'pinned'
+  setState(other, 'ko', { flat })
+  world.phase = 'over'
+  world.winner = who
+  events.push(flat ? { type: 'ko', who: 1 - who, flat } : { type: 'ko', who: 1 - who })
+  events.push({ type: 'comboEnd', by: who, hits: f.combo.hits })
+  f.combo = { hits: 0, timer: 0 }
+}
+
+// the mount is over: the attacker stands, the other is left on the floor
+const endMount = (f, who, other, events) => {
+  setState(f, 'stand', { dur: MOUNT.stand })
+  if (other.state === 'pinned') setState(other, 'down', { dur: DOWN_S })
+  events.push({ type: 'mountEnd', by: who })
+}
+
+// a ground punch: lands partway through, no block, no dodge
+const tryPound = (world, f, who, other, events) => {
+  if (f.hitDone || f.t < MOUNT.pound * 0.4 || other.state !== 'pinned') return
+  f.hitDone = true
+  other.hp = Math.max(0, other.hp - MOUNT.damage)
+  f.combo.hits += 1
+  f.combo.timer = COMBO_WINDOW
+  world.hitstop = Math.max(world.hitstop, MOUNT.hitstop)
+  world.shake = Math.max(world.shake, MOUNT.shake)
+  events.push({ type: 'hit', by: who, move: 'pound', reaction: 'pound', blocked: false, x: other.x, y: 0.35, z: other.z })
+  if (other.hp <= 0) {
+    knockOut(world, f, who, other, events)
+    setState(f, 'stand', { dur: MOUNT.stand })
+  }
+}
+
+const advanceState = (f, who, other, events) => {
   f.t += H
   if (f.state === 'attack') {
     const move = MOVES[f.move]
@@ -334,10 +423,10 @@ const advanceState = (f, who, events) => {
     return
   }
   if (f.state === 'hit') {
-    if (f.reaction === 'launch') {
+    if (f.reaction === 'launch' || f.reaction === 'fling') {
       // a launch lasts until you land, then it's a knockdown
       if (f.t >= f.dur && f.y <= 0 && f.vy <= 0) {
-        setState(f, 'down', { dur: DOWN_S })
+        setState(f, 'down', { dur: REACTIONS[f.reaction].down ?? DOWN_S })
         events.push({ type: 'down', who })
       }
     } else if (f.t >= f.dur) {
@@ -349,10 +438,22 @@ const advanceState = (f, who, events) => {
     setState(f, 'getup', { dur: GETUP_S })
     return
   }
-  if ((f.state === 'getup' || f.state === 'stagger') && f.t >= f.dur) {
+  if ((f.state === 'getup' || f.state === 'stagger' || f.state === 'stand') && f.t >= f.dur) {
     if (f.state === 'stagger') f.guard = GUARD_AFTER_BREAK
     setState(f, 'idle')
+    return
   }
+  if (f.state === 'grab' && f.t >= f.dur) {
+    setState(f, 'mount')
+    return
+  }
+  if (f.state === 'pound' && f.t >= f.dur) {
+    if (f.pounds >= MOUNT.maxPounds) endMount(f, who, other, events)
+    else if (f.buffered) startPound(f)
+    else setState(f, 'mount')
+    return
+  }
+  if (f.state === 'mount' && f.t >= MOUNT.idle) endMount(f, who, other, events)
 }
 
 const tick = (world, inputs, events) => {
@@ -367,6 +468,7 @@ const tick = (world, inputs, events) => {
         const input = inputs[i] ?? {}
         const button = input.light ? 'L' : input.heavy ? 'H' : null
         if (button && f.state === 'attack') f.buffered = button
+        if (input.light && f.state === 'pound') f.buffered = 'L'
       })
     }
     return
@@ -375,9 +477,10 @@ const tick = (world, inputs, events) => {
   world.fighters.forEach((f, i) => {
     const other = world.fighters[1 - i]
     const input = inputs[i] ?? { mx: 0, mz: 0 }
-    if (fighting) applyInput(f, input, events, i)
-    advanceState(f, i, events)
+    if (fighting) applyInput(f, input, events, i, other)
+    advanceState(f, i, other, events)
     if (f.state === 'attack' && fighting) tryHit(world, f, i, other, events)
+    if (f.state === 'pound' && fighting) tryPound(world, f, i, other, events)
     moveFighter(f, other, input)
 
     // the string forgets itself after a moment of nothing
@@ -403,7 +506,6 @@ const tick = (world, inputs, events) => {
 
   // don't stand inside each other
   const d = dist(a, b)
-  const floored = (f) => f.state === 'ko' || f.state === 'down'
   if (d < MIN_GAP && !floored(a) && !floored(b)) {
     const nx = d > 0.001 ? (b.x - a.x) / d : 1
     const nz = d > 0.001 ? (b.z - a.z) / d : 0
@@ -441,6 +543,8 @@ export const animOf = (f) => {
   }
   if (f.state === 'hit') return { anim: f.reaction === 'block' ? 'blockhit' : `hit_${f.reaction}`, k: Math.min(1, f.t / f.dur) }
   if (f.state === 'dodge') return { anim: 'dodge', k: Math.min(1, f.t / DODGE.time) }
+  if (f.state === 'pound') return { anim: f.pounds % 2 ? 'pound_l' : 'pound_r', k: Math.min(1, f.t / f.dur) }
+  if (f.state === 'ko' && f.flat) return { anim: 'ko_flat', k: f.t }
   if (f.dur) return { anim: f.state, k: Math.min(1, f.t / f.dur) }
   return { anim: f.state, k: f.t }
 }
