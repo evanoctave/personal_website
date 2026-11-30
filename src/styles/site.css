@@ -1563,6 +1563,32 @@ main { min-height: 60vh; padding-bottom: 60px; }
 .friendring button { text-decoration: underline dotted; text-underline-offset: 3px; }
 .friendring :is(a, button):hover { color: var(--fg); text-decoration: underline; }
 
+/* fight (pages/FightPage.jsx): the 1v1 canvas page */
+.fight-intro { max-width: 560px; color: var(--muted); }
+.fight-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin: 20px 0 10px; }
+.fight-modes { display: flex; gap: 6px; }
+.fight-modes button {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 5px 12px;
+  font: 13px var(--sans);
+  color: var(--muted);
+  cursor: pointer;
+}
+.fight-modes button.is-on { border-color: var(--fg); color: var(--fg); }
+.fight-score { margin: 0; font: 13px var(--mono); color: var(--muted); }
+.fight-stage { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--bg); }
+/* KNOB: the canvas is 900×420 logical px; this keeps that shape at any width */
+.fight-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 900 / 420; }
+.fight-keys { display: grid; gap: 6px; margin: 16px 0 0; font: 12px var(--mono); color: var(--muted); }
+.fight-keys div { display: grid; grid-template-columns: 56px 1fr; gap: 8px; }
+.fight-keys dt { color: var(--fg); }
+.fight-keys dd { margin: 0; line-height: 1.8; }
+.fight-keys kbd { display: inline-block; min-width: 1.1em; padding: 0 4px; margin: 0 1px; border: 1px solid var(--line); border-radius: 3px; font: 11px var(--mono); text-align: center; }
+.fight-touch { display: none; margin-top: 12px; font: 12px var(--mono); color: var(--muted); }
+@media (pointer: coarse) { .fight-touch { display: block; } .fight-keys { display: none; } }
+
 /* soundboard (Soundboard.jsx): grid of meme-sound buttons in a .fx-panel */
 .fx-soundboard { width: min(560px, 100%); }
 .fx-soundboard-hint { margin: 0 0 14px; color: var(--muted); font: 13px var(--mono); }

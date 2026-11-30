@@ -273,6 +273,37 @@ describe('site', () => {
     expect(played()).toHaveLength(1)
   })
 
+  it('hides /fight behind the typed word, claims its keys, and plays hit sounds', () => {
+    const played = spyAudio()
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    renderAt('/home')
+    ;[...'fight'].forEach((key) => fireEvent.keyDown(window, { key }))
+    expect(document.title).toBe('Fight | Evan Octave')
+    expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('fight')
+    expect(screen.getByRole('img', { name: 'Stick figure fight' })).toBeInTheDocument()
+    // the fight owns I (hook for P2): the site must not invert
+    fireEvent.keyDown(window, { key: 'i' })
+    expect(document.documentElement.dataset.fxInverted).toBe('false')
+    // ...but a key it doesn't own still does its usual thing
+    fireEvent.keyDown(window, { key: 'g' })
+    expect(document.documentElement.dataset.fxGrid).toBe('true')
+    expect(played()).toHaveLength(0)
+  })
+
+  it('lists fight next to binarytree as a hidden page in the terminal', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('requestAnimationFrame', vi.fn())
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    renderAt('/home')
+    fireEvent.keyDown(window, { key: '/' })
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'ls -a{Enter}')
+    expect(screen.getByText(/\.fight\//)).toBeInTheDocument()
+    await user.type(input, 'cd fight{Enter}')
+    expect(document.title).toBe('Fight | Evan Octave')
+  })
+
   it('gives touch screens the site keyboard instead of the native one', () => {
     // pretend to be a phone: coarse pointer, everything else off
     vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('coarse'), addEventListener() {}, removeEventListener() {} }))

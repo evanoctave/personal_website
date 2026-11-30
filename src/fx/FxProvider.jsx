@@ -21,6 +21,7 @@ export const EGGS = {
   tree: 'Found the tree',
   noise: 'Made a noise',
   soundboard: 'Found the soundboard',
+  fight: 'Picked a fight',
 }
 
 // KNOB: localStorage key for found eggs — renaming it resets everyone's progress
@@ -30,7 +31,7 @@ const KONAMI = ['arrowup', 'arrowup', 'arrowdown', 'arrowdown', 'arrowleft', 'ar
 // KNOB: typed secret words (lowercase letters only, 12 or shorter). what each one does is in onKey below;
 // while the last letters typed are the start of one, single-key shortcuts pause so the word can finish
 // the sound words (sfx.js SFX[*].words) and 'sounds' (opens the soundboard) count too
-const WORDS = ['evan', 'neo', 'hello', 'binarytree', 'sounds', ...SOUND_WORDS.map(([word]) => word)]
+const WORDS = ['evan', 'neo', 'hello', 'binarytree', 'sounds', 'fight', ...SOUND_WORDS.map(([word]) => word)]
 const midWord = (typed) => WORDS.some((word) => {
   for (let n = Math.min(typed.length, word.length - 1); n >= 2; n -= 1) if (word.startsWith(typed.slice(-n))) return true
   return false
@@ -191,6 +192,8 @@ export function FxProvider({ children }) {
   useEffect(() => {
     const onKey = (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return
+      // a page that owns some keys (pages/FightPage.jsx) marks them in the capture phase; leave those alone
+      if (event.fxClaimed) return
       if (terminalOpen) return
       const key = event.key.toLowerCase()
 
@@ -239,6 +242,13 @@ export function FxProvider({ children }) {
           buffer.current = ''
           pop('01', { x: 50, y: 45 })
           navigate('/binarytree')
+          return
+        }
+        // the fight page (pages/FightPage.jsx), through the normal page warp
+        if (buffer.current.endsWith('fight')) {
+          buffer.current = ''
+          pop('1v1', { x: 50, y: 45 })
+          navigate('/fight')
           return
         }
         // the soundboard (Soundboard.jsx): every meme sound as a button

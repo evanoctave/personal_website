@@ -28,6 +28,8 @@ export const SFX = {
   fortnite: { label: 'fortnite', words: ['fortnite'], pop: '#1', yt: 'la2tCfiXZYw' },
   eating: { label: 'minecraft eat', words: ['eat', 'yum'], pop: 'yum', yt: 'Fiaf796kieI' },
   boowomp: { label: 'boo-womp', words: ['boowomp', 'womp'], pop: 'womp', yt: 'Xsrjy7140Lw' },
+  flintknock: { label: 'flint-knock', words: ['flint'], pop: 'KNOCK', yt: 'JvtsOCmCxqQ' },
+  heavysniper: { label: 'heavy sniper', words: ['sniper'], pop: 'BANG', shake: true, yt: 'MLHuzRDp8S8' },
 }
 
 for (const [id, sound] of Object.entries(SFX)) sound.src = `/sfx/${id}.mp3`

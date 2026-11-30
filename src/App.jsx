@@ -11,6 +11,7 @@ import AboutPage from './pages/AboutPage.jsx'
 import BinaryTreeTranslator from './pages/BinaryTreeTranslator.jsx'
 import ContactPage from './pages/ContactPage.jsx'
 import FakeAdmin from './pages/FakeAdmin.jsx'
+import FightPage from './pages/FightPage.jsx'
 import ConstructionPage from './pages/ConstructionPage.jsx'
 import HomePage from './pages/HomePage.jsx'
 import LifePage from './pages/LifePage.jsx'
@@ -93,6 +94,8 @@ export default function App() {
           <Route path="admin" element={<FakeAdmin />} />
           {/* hidden: no nav link. reached by typing "binarytree" on /home or `ls -a` in the terminal */}
           <Route path="binarytree" element={<BinaryTreeTranslator />} />
+          {/* hidden: type "fight" anywhere or `cd fight` in the terminal. two stick figures, one keyboard */}
+          <Route path="fight" element={<FightPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </WarpRoutes>
