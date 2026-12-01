@@ -1563,57 +1563,174 @@ main { min-height: 60vh; padding-bottom: 60px; }
 .friendring button { text-decoration: underline dotted; text-underline-offset: 3px; }
 .friendring :is(a, button):hover { color: var(--fg); text-decoration: underline; }
 
-/* fight (pages/FightPage.jsx): the 3D 1v1 page. the stage holds scene.js's canvas plus an HTML hud */
-.fight-intro { max-width: 560px; color: var(--muted); }
-.fight-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin: 20px 0 10px; }
-.fight-modes { display: flex; gap: 6px; }
-.fight-modes button {
-  background: none;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  padding: 5px 12px;
-  font: 13px var(--sans);
-  color: var(--muted);
-  cursor: pointer;
+/* fight (pages/FightPage.jsx): the 3D 1v1 page. its own world: a 90s arcade cabinet dropped into the site.
+   SF2-Turbo select screen meets a Tekken HUD. the palette, fonts and tokens below are scoped to .fight so
+   nothing else on the site changes; the fonts (Bangers, Chakra Petch) load only while the page is open. */
+.fight {
+  /* KNOB: the arcade palette (OKLCH). arena = the navy field, ko = the shout colours, p1/p2 = each side */
+  --arena: oklch(25% 0.075 268);
+  --arena-deep: oklch(15% 0.05 272);
+  --arena-line: oklch(40% 0.08 268);
+  --ko-yellow: oklch(90% 0.185 95);
+  --ko-red: oklch(58% 0.23 30);
+  --p1: oklch(78% 0.17 55);
+  --p2: oklch(82% 0.13 215);
+  --cream: oklch(96% 0.02 90);
+  --ink: oklch(13% 0.03 270);
+  /* the site's tokens, re-pointed for everything inside (kbd, rules, and scene.js reads these off the stage) */
+  --bg: var(--arena);
+  --fg: var(--cream);
+  --muted: oklch(74% 0.04 260);
+  --line: var(--arena-line);
+  --ph: oklch(31% 0.065 268);
+  --fight-p1: var(--p1);
+  --fight-p2: var(--p2);
+  /* KNOB: the fonts. display = the shouts (K.O., combo, hit names), hud = labels and the move list */
+  --display: "Bangers", Impact, "Arial Narrow", sans-serif;
+  --hud: "Chakra Petch", "Trebuchet MS", "Segoe UI", sans-serif;
+  position: relative;
+  padding-bottom: 28px;
+  color: var(--cream);
+  font-family: var(--hud);
 }
-.fight-modes button.is-on { border-color: var(--fg); color: var(--fg); }
-.fight-score { margin: 0; font: 13px var(--mono); color: var(--muted); }
-.fight-stage { position: relative; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--ph); }
+/* the field runs edge to edge behind the page, with a sunset glow top-left (Ken's stage) and a faint hatch */
+.fight::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: -60px;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(ellipse 70% 55% at 12% -5%, oklch(62% 0.21 40 / .45), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 95% 100%, oklch(55% 0.15 215 / .28), transparent 70%),
+    repeating-linear-gradient(-35deg, oklch(100% 0 0 / .025) 0 2px, transparent 2px 14px),
+    var(--arena);
+}
+.fight h1 {
+  margin: 0 0 6px;
+  font: 400 clamp(3.6rem, 11vw, 6.8rem) / .9 var(--display);
+  letter-spacing: .03em;
+  color: var(--ko-yellow);
+  text-shadow: 3px 3px 0 var(--ko-red), 7px 7px 0 var(--arena-deep);
+  transform: rotate(-2.5deg);
+  transform-origin: left bottom;
+}
+.fight-intro { max-width: 58ch; margin-top: 14px; font: 500 15px / 1.6 var(--hud); color: var(--muted); }
+.fight-intro kbd { color: var(--cream); }
+.fight-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 22px 0 14px; }
+/* the mode select: slanted plates, the live one lit K.O. yellow */
+.fight-modes { display: flex; gap: 10px; }
+.fight-modes button {
+  padding: 8px 18px;
+  border: 2px solid var(--arena-line);
+  border-radius: 0;
+  background: var(--arena-deep);
+  color: var(--cream);
+  font: 700 13px var(--hud);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transform: skewX(-14deg);
+  transition: background .12s, color .12s, border-color .12s;
+}
+.fight-modes button > span { display: inline-block; transform: skewX(14deg); }
+.fight-modes button:hover { border-color: var(--cream); }
+.fight-modes button.is-on { background: var(--ko-yellow); border-color: var(--ko-yellow); color: var(--ink); }
+.fight-modes button:focus-visible { outline: 3px solid var(--cream); outline-offset: 2px; }
+/* the tally: a slanted scoreboard plate */
+.fight-score { margin: 0; padding: 4px 22px; border: 2px solid var(--arena-line); background: var(--arena-deep); font: 400 26px / 1.1 var(--display); letter-spacing: .08em; color: var(--cream); transform: skewX(-14deg); }
+.fight-score > span { display: inline-block; transform: skewX(14deg); }
+.fight-score b { font-weight: 400; color: var(--ko-yellow); }
+/* the cabinet: cream bezel, hard red drop */
+.fight-stage { position: relative; aspect-ratio: 16 / 9; border: 3px solid var(--cream); box-shadow: 9px 9px 0 var(--ko-red); overflow: hidden; background: var(--ph); }
 .fight-stage canvas { display: block; width: 100%; height: auto; }
-.fight-nogl { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: var(--muted); font: 14px var(--sans); }
+.fight-nogl { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: var(--muted); font: 500 15px var(--hud); }
 .fight-hud { position: absolute; inset: 0; pointer-events: none; }
-/* KNOB: hud bar sizes */
-.fight-side { position: absolute; top: 16px; width: min(38%, 300px); display: grid; gap: 4px; }
-.fight-side--0 { left: 16px; }
-.fight-side--1 { right: 16px; justify-items: end; }
-.fight-hp, .fight-guard { width: 100%; background: rgb(128 128 128 / .25); overflow: hidden; }
-.fight-hp { height: 8px; }
-.fight-guard { height: 3px; }
-.fight-hp span, .fight-guard span { display: block; height: 100%; background: var(--fg); transform-origin: left; transition: transform .12s; }
-.fight-side--1 .fight-hp span, .fight-side--1 .fight-guard span { transform-origin: right; }
-.fight-guard span { background: var(--muted); }
-.fight-side small { font: 11px var(--mono); color: var(--muted); }
-.fight-status { min-height: 1.3em; font: 700 12px var(--mono); font-style: normal; color: var(--fg); letter-spacing: .04em; }
-.fight-combo { min-height: 1.4em; font: 700 20px var(--sans); color: var(--fg); }
+/* KNOB: hud bar sizes. the bars slant Tekken-style, a red trail lags behind the yellow so a hit reads twice */
+.fight-side { position: absolute; top: 14px; width: min(40%, 330px); display: grid; gap: 5px; }
+.fight-side--0 { left: 18px; }
+.fight-side--1 { right: 18px; justify-items: end; }
+.fight-hp, .fight-guard { position: relative; width: 100%; overflow: hidden; background: oklch(0% 0 0 / .5); transform: skewX(-22deg); }
+.fight-side--1 .fight-hp, .fight-side--1 .fight-guard { transform: skewX(22deg); }
+.fight-hp { height: 14px; border: 2px solid var(--cream); }
+.fight-guard { height: 5px; border: 1px solid oklch(100% 0 0 / .35); }
+.fight-hp i, .fight-hp span, .fight-guard span { position: absolute; inset: 0; display: block; transform-origin: left; }
+.fight-side--1 .fight-hp i, .fight-side--1 .fight-hp span, .fight-side--1 .fight-guard span { transform-origin: right; }
+.fight-hp i { background: var(--ko-red); transition: transform .5s cubic-bezier(.2, .8, .2, 1) .3s; }
+.fight-hp span { background: var(--ko-yellow); transition: transform .07s; }
+.fight-hp[data-low="true"] span { background: var(--ko-red); animation: fight-low .5s steps(2, jump-none) infinite; }
+.fight-hp[data-low="true"] i { background: oklch(35% 0.15 30); }
+@keyframes fight-low { from { opacity: 1; } to { opacity: .55; } }
+.fight-side--0 .fight-guard span { background: var(--p1); }
+.fight-side--1 .fight-guard span { background: var(--p2); }
+.fight-side small { font: 700 15px var(--hud); letter-spacing: .16em; text-transform: uppercase; color: var(--p1); }
+.fight-side--1 small { color: var(--p2); }
+.fight-status { min-height: 1.3em; font: 500 12px var(--hud); font-style: normal; letter-spacing: .12em; text-transform: uppercase; color: var(--cream); }
+.fight-combo { min-height: 1.1em; font: 400 36px / 1 var(--display); color: var(--ko-yellow); text-shadow: 2px 2px 0 var(--ko-red), 4px 4px 0 var(--arena-deep); transform: rotate(-6deg); transform-origin: left center; }
+.fight-side--1 .fight-combo { transform: rotate(6deg); transform-origin: right center; }
+.fight-combo.is-pop { animation: fight-pop .22s cubic-bezier(.2, .9, .2, 1); }
+@keyframes fight-pop { from { transform: rotate(-6deg) scale(1.5); } }
+.fight-side--1 .fight-combo.is-pop { animation-name: fight-pop-r; }
+@keyframes fight-pop-r { from { transform: rotate(6deg) scale(1.5); } }
 /* the mount prompt: pulses mid-screen when a grab is on */
-.fight-prompt { position: absolute; left: 0; right: 0; top: 14%; text-align: center; font: 700 16px var(--mono); color: var(--fg); letter-spacing: .08em; animation: fight-prompt .7s ease-in-out infinite alternate; }
+.fight-prompt { position: absolute; left: 0; right: 0; top: 13%; text-align: center; font: 700 18px var(--hud); letter-spacing: .18em; text-transform: uppercase; color: var(--ko-yellow); text-shadow: 0 0 14px oklch(90% 0.185 95 / .55); animation: fight-prompt .6s ease-in-out infinite alternate; }
 .fight-prompt:empty { animation: none; }
-@keyframes fight-prompt { from { opacity: .55; transform: scale(1); } to { opacity: 1; transform: scale(1.08); } }
-.fight-center { position: absolute; left: 0; right: 0; bottom: 9%; display: grid; justify-items: center; gap: 6px; text-align: center; }
-.fight-center em { font: italic 34px var(--serif); color: var(--fg); }
-.fight-center small { font: 12px var(--mono); color: var(--muted); white-space: pre; }
-.fight-flash { position: absolute; top: 40%; font: 700 26px var(--sans); color: var(--fg); animation: fight-flash .5s ease-out forwards; }
-.fight-flash--0 { right: 28%; }
-.fight-flash--1 { left: 28%; }
-@keyframes fight-flash { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-30px) scale(1.3); } }
-.fight-keys { display: grid; gap: 6px; margin: 16px 0 0; font: 12px var(--mono); color: var(--muted); }
-.fight-keys div { display: grid; grid-template-columns: 56px 1fr; gap: 8px; }
-.fight-keys dt { color: var(--fg); }
-.fight-keys dd { margin: 0; line-height: 1.8; }
-.fight-keys kbd { display: inline-block; min-width: 1.1em; padding: 0 4px; margin: 0 1px; border: 1px solid var(--line); border-radius: 3px; font: 11px var(--mono); text-align: center; }
-.fight-touch { display: none; margin-top: 12px; font: 12px var(--mono); color: var(--muted); }
+@keyframes fight-prompt { from { opacity: .5; transform: scale(1); } to { opacity: 1; transform: scale(1.1); } }
+/* the centre shouts: PRESS START blinks like an attract screen; K.O. slams in */
+.fight-center { position: absolute; left: 0; right: 0; bottom: 8%; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.fight-center em { font: 400 clamp(38px, 9vw, 86px) / 1 var(--display); font-style: normal; letter-spacing: .04em; color: var(--ko-yellow); text-shadow: 4px 4px 0 var(--ko-red), 8px 8px 0 var(--arena-deep); transform: rotate(-4deg); }
+.fight-center em.fight-start { font-size: clamp(30px, 6vw, 54px); animation: fight-blink 1.1s steps(2, jump-none) infinite; }
+.fight-center em.fight-ko { animation: fight-slam .35s cubic-bezier(.2, .9, .2, 1) both; }
+@keyframes fight-blink { from { opacity: 1; } to { opacity: .25; } }
+@keyframes fight-slam { from { transform: rotate(-4deg) scale(2.4); opacity: 0; } }
+.fight-center small { font: 700 12px var(--hud); letter-spacing: .14em; text-transform: uppercase; color: var(--cream); white-space: pre; }
+.fight-flash { position: absolute; top: 38%; font: 400 46px / 1 var(--display); letter-spacing: .03em; color: var(--ko-yellow); text-shadow: 3px 3px 0 var(--ko-red), 6px 6px 0 var(--arena-deep); animation: fight-flash .5s ease-out forwards; }
+.fight-flash--0 { right: 28%; transform: rotate(-8deg); }
+.fight-flash--1 { left: 28%; transform: rotate(8deg); }
+@keyframes fight-flash { from { opacity: 1; transform: translateY(0) rotate(-8deg) scale(1.35); } to { opacity: 0; transform: translateY(-34px) rotate(-8deg) scale(1); } }
+.fight-flash--1 { animation-name: fight-flash-r; }
+@keyframes fight-flash-r { from { opacity: 1; transform: translateY(0) rotate(8deg) scale(1.35); } to { opacity: 0; transform: translateY(-34px) rotate(8deg) scale(1); } }
+/* the move list: a command card. keys are round arcade buttons */
+.fight-keys { display: grid; gap: 8px; margin: 26px 0 0; padding-top: 16px; border-top: 2px solid var(--arena-line); font: 500 13px / 1.75 var(--hud); color: var(--muted); }
+.fight-keys div { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: baseline; }
+.fight-keys dt { font: 700 12px var(--hud); letter-spacing: .16em; text-transform: uppercase; color: var(--ko-yellow); }
+.fight-keys dd { margin: 0; }
+.fight kbd {
+  display: inline-block;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin: 0 1px;
+  border: 2px solid var(--cream);
+  border-radius: 999px;
+  background: var(--arena-deep);
+  box-shadow: inset 1px 1px 0 oklch(100% 0 0 / .4), 0 2px 0 var(--ko-red);
+  font: 700 11px / 18px var(--hud);
+  color: var(--cream);
+  text-align: center;
+  vertical-align: 1px;
+}
+.fight-touch { display: none; margin-top: 14px; font: 500 13px var(--hud); color: var(--muted); }
 @media (pointer: coarse) { .fight-touch { display: block; } .fight-keys { display: none; } }
-@media (max-width: 600px) { .fight-center em { font-size: 24px; } .fight-center small { white-space: normal; } .fight-combo { font-size: 15px; } }
+@media (max-width: 600px) {
+  .fight-center small { white-space: normal; }
+  .fight-combo { font-size: 22px; }
+  .fight-side { top: 10px; width: 42%; }
+  .fight-side--0 { left: 10px; }
+  .fight-side--1 { right: 10px; }
+  .fight-hp { height: 10px; }
+  .fight-side small { font-size: 12px; }
+  .fight-flash { font-size: 30px; }
+  .fight-score { font-size: 20px; }
+  .fight-stage { box-shadow: 5px 5px 0 var(--ko-red); }
+  .fight-keys div { grid-template-columns: 1fr; gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fight-center em, .fight-prompt, .fight-combo, .fight-hp span { animation: none; }
+}
 
 /* soundboard (Soundboard.jsx): grid of meme-sound buttons in a .fx-panel */
 .fx-soundboard { width: min(560px, 100%); }

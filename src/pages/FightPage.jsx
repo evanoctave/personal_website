@@ -30,6 +30,11 @@ const THROW_SOUND = 'throw'
 const SLAM = 'slam'
 // KNOB: the names over the bars
 const NAMES = { pvp: ['P1', 'P2'], cpu: ['YOU', 'CPU'] }
+// KNOB: the page's fonts (Google Fonts), loaded only while /fight is open. the CSS falls back to Impact /
+// Trebuchet until they land. --display / --hud in .fight (site.css) name them
+const FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Bangers&family=Chakra+Petch:wght@500;700&display=swap'
+// KNOB: below this share of hp the bar goes red and flickers
+const LOW_HP = 0.3
 // KNOB: what each state reads as under the name (nothing for the ordinary ones)
 const STATUS = { hit: 'stunned', stagger: 'GUARD BROKEN', down: 'down', getup: 'getting up', pinned: 'pinned', grab: 'grab', mount: 'on top', pound: 'on top', dodge: 'dodge', block: 'blocking', ko: 'K.O.' }
 // KNOB: the prompt when a grab is on (the square button in the clip)
@@ -64,6 +69,15 @@ export default function FightPage() {
 
   useEffect(() => { findEgg('fight') }, [findEgg])
   useEffect(() => { modeRef.current = mode }, [mode])
+
+  // the arcade fonts, only here
+  useEffect(() => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = FONTS_HREF
+    document.head.appendChild(link)
+    return () => link.remove()
+  }, [])
 
   // keys: capture phase, and claimed so FxProvider's shortcuts (I invert, 1–5, typed words) stay out of the fight
   useEffect(() => {
@@ -187,9 +201,24 @@ export default function FightPage() {
         // the bars, straight to the DOM (every frame; React would be too chatty)
         world.fighters.forEach((f, i) => {
           const h = hud.current
-          if (h[`hp${i}`]) h[`hp${i}`].style.transform = `scaleX(${f.hp / MAX_HP})`
+          const hp = `scaleX(${f.hp / MAX_HP})`
+          if (h[`hp${i}`]) {
+            h[`hp${i}`].style.transform = hp
+            h[`hp${i}`].parentElement.dataset.low = f.hp / MAX_HP < LOW_HP && f.hp > 0
+          }
+          if (h[`trail${i}`]) h[`trail${i}`].style.transform = hp // the red trail lags (CSS transition)
           if (h[`guard${i}`]) h[`guard${i}`].style.transform = `scaleX(${f.guard / MAX_GUARD})`
-          if (h[`combo${i}`]) h[`combo${i}`].textContent = f.combo.hits >= 2 ? `${f.combo.hits} HIT` : ''
+          if (h[`combo${i}`]) {
+            const el = h[`combo${i}`]
+            el.textContent = f.combo.hits >= 2 ? `${f.combo.hits} HIT` : ''
+            // every new hit pops the counter
+            if (f.combo.hits >= 2 && f.combo.hits !== h[`hits${i}`]) {
+              el.classList.remove('is-pop')
+              void el.offsetWidth
+              el.classList.add('is-pop')
+            }
+            h[`hits${i}`] = f.combo.hits
+          }
           if (h[`status${i}`]) h[`status${i}`].textContent = world.phase === 'fight' ? STATUS[f.state] ?? '' : ''
         })
         // the mount prompt for whichever human can grab right now
@@ -237,16 +266,16 @@ export default function FightPage() {
         One keyboard, two fighters. <kbd>J</kbd> and <kbd>K</kbd> chain into strings; space dodges
         through swings, and a hit out of the dodge is a counter; a held <kbd>L</kbd> blocks until the
         guard breaks. Kick into a throw; when it says MOUNT, <kbd>K</kbd> climbs on and <kbd>J</kbd>
-        pounds. Land a string's last hit and the frame cuts to black and white. The moves and the thuds
+        pounds. Land a string's last hit and the frame cuts to flat silhouettes. The moves and the thuds
         are modelled on a Sleeping Dogs clip. <kbd>M</kbd> mutes.
       </p>
       <div className="fight-bar">
         <div className="fight-modes" role="group" aria-label="Mode">
-          <button aria-pressed={mode === 'pvp'} className={mode === 'pvp' ? 'is-on' : ''} onClick={() => pickMode('pvp')} type="button">2 players</button>
-          <button aria-pressed={mode === 'cpu'} className={mode === 'cpu' ? 'is-on' : ''} onClick={() => pickMode('cpu')} type="button">vs CPU</button>
+          <button aria-pressed={mode === 'pvp'} className={mode === 'pvp' ? 'is-on' : ''} onClick={() => pickMode('pvp')} type="button"><span>2P versus</span></button>
+          <button aria-pressed={mode === 'cpu'} className={mode === 'cpu' ? 'is-on' : ''} onClick={() => pickMode('cpu')} type="button"><span>1P vs CPU</span></button>
         </div>
         <p aria-live="polite" className="fight-score">
-          {names[0]} {tally[0]} — {tally[1]} {names[1]}{phase === 'over' ? ' · K.O.' : ''}
+          <span>{names[0]} <b>{tally[0]}</b> : <b>{tally[1]}</b> {names[1]}{phase === 'over' ? ' · K.O.' : ''}</span>
         </p>
       </div>
       <div aria-label="Fight arena" className={`fight-stage${gl === 'on' ? ' is-on' : ''}`} ref={stageRef} role="img">
@@ -255,7 +284,7 @@ export default function FightPage() {
           <div aria-hidden="true" className="fight-hud">
             {[0, 1].map((i) => (
               <div className={`fight-side fight-side--${i}`} key={i}>
-                <div className="fight-hp"><span ref={ref(`hp${i}`)} /></div>
+                <div className="fight-hp"><i ref={ref(`trail${i}`)} /><span ref={ref(`hp${i}`)} /></div>
                 <div className="fight-guard"><span ref={ref(`guard${i}`)} /></div>
                 <small>{names[i]}</small>
                 <em className="fight-status" ref={ref(`status${i}`)} />
@@ -266,13 +295,13 @@ export default function FightPage() {
               <div className="fight-center">
                 {phase === 'over' ? (
                   <>
-                    <em>K.O.</em>
+                    <em className="fight-ko">K.O.</em>
                     <small>{names[world.winner] ?? ''} wins · enter for a rematch</small>
                   </>
                 ) : (
                   <>
-                    <em>press enter</em>
-                    <small>{mode === 'cpu' ? 'W A S D move · J light · K heavy · L block · space dodge' : 'P1: W A S D + J K L space   ·   P2: arrows + , . / right shift'}</small>
+                    <em className="fight-start">press start</em>
+                    <small>{mode === 'cpu' ? 'enter · W A S D move · J light · K heavy · L block · space dodge' : 'enter   ·   P1: W A S D + J K L space   ·   P2: arrows + , . / right shift'}</small>
                   </>
                 )}
               </div>

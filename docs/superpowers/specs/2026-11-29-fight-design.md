@@ -204,3 +204,21 @@ Guns, bombs and the horse are out of /fight (still on the soundboard).
   multiples of 2π toward the wanted pose before easing so nothing unwinds.
 - **CPU.** Knows the two longer strings; 70 % of its dodges come back with a counter (knee → spike more
   often than the punch).
+
+## Addendum 2026-11-30 (night): the arcade skin
+
+- **This page only.** `.fight` in site.css owns a palette, two fonts and re-pointed site tokens (`--bg`,
+  `--fg`, `--muted`, `--line`, `--ph`, plus `--fight-p1` / `--fight-p2` for the figures); nothing outside
+  the section changes, and the site's light/dark invert doesn't reach in. The field runs edge to edge
+  behind the section (`.fight::before`, 100vw, below the header).
+- **Look.** SF2-Turbo select screen meets a Tekken HUD: navy field with a sunset glow top-left, K.O.
+  yellow with a red hard shadow for every shout (title, PRESS START, K.O., hit names, combo counter),
+  P1 orange vs P2 cyan on the names, guard bars and the two figures. Fonts: Bangers for shouts, Chakra
+  Petch for the HUD and move list, loaded from Google Fonts only while the page is open (`FONTS_HREF` in
+  FightPage.jsx), with Impact / Trebuchet fallbacks.
+- **HUD.** Health bars slant 22°, yellow over a red trail that lags 0.3 s so a hit reads twice; under
+  30 % the bar goes red and flickers (`LOW_HP`). Mode select and tally are slanted plates. The combo
+  counter pops on every new hit. Keys in the move list are round arcade buttons. PRESS START blinks;
+  K.O. slams in. All of it still under `prefers-reduced-motion`.
+- **Scene.** `readTheme(el)` reads the tokens off the stage element and converts any CSS colour (oklch)
+  to rgb through a 1 px canvas, since three's Color only parses hex / rgb / hsl.

@@ -28,16 +28,40 @@ const BURST_R = 0.5
 const IMPACT = { s: 0.18, beats: [[0, 0.07], [0.09, 0.16]], zoom: 0.84, lines: 34, near: 0.3, far: [1.4, 3.2], width: [0.04, 0.14], koScale: 1.8 }
 const TAU = Math.PI * 2
 
-const cssColor = (name, fallback) =>
-  (typeof getComputedStyle === 'function' && getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback
+const cssColor = (el, name, fallback) =>
+  toHex((typeof getComputedStyle === 'function' && getComputedStyle(el).getPropertyValue(name).trim()) || fallback)
 
-export const readTheme = () => ({
-  fg: cssColor('--fg', '#e8e6e1'),
-  bg: cssColor('--bg', '#0d0d0d'),
-  muted: cssColor('--muted', '#8a8884'),
-  line: cssColor('--line', '#2a2a2a'),
-  ph: cssColor('--ph', '#1a1a1a'),
-})
+// the colours come off the element the scene lives in, so the page can re-point the site's tokens for the
+// arena alone (.fight in site.css). p1/p2 colour the two figures (fall back to fg / muted)
+// three's Color only parses hex / rgb / hsl / names; oklch() and friends get painted onto a 1px canvas and
+// read back as rgb
+let swatch = null
+const toHex = (color) => {
+  if (/^#/.test(color) || !/[(]/.test(color)) return color
+  try {
+    swatch ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    swatch.clearRect(0, 0, 1, 1)
+    swatch.fillStyle = color
+    swatch.fillRect(0, 0, 1, 1)
+    const [r, g, b] = swatch.getImageData(0, 0, 1, 1).data
+    return `rgb(${r}, ${g}, ${b})`
+  } catch {
+    return color
+  }
+}
+export const readTheme = (el = document.documentElement) => {
+  const fg = cssColor(el, '--fg', '#e8e6e1')
+  const muted = cssColor(el, '--muted', '#8a8884')
+  return {
+    fg,
+    bg: cssColor(el, '--bg', '#0d0d0d'),
+    muted,
+    line: cssColor(el, '--line', '#2a2a2a'),
+    ph: cssColor(el, '--ph', '#1a1a1a'),
+    p1: cssColor(el, '--fight-p1', fg),
+    p2: cssColor(el, '--fight-p2', muted),
+  }
+}
 
 // ---------- poses ----------
 // a pose is a flat set of joint angles (radians). a fighter faces +x in its own space, y is up, +z is its
@@ -430,7 +454,7 @@ export function createFightScene(container) {
 
   const scene = new Scene()
   const camera = new PerspectiveCamera(FOV, 16 / 9, 0.1, 60)
-  const theme = { current: readTheme() }
+  const theme = { current: readTheme(container) }
 
   const hemi = new HemisphereLight(0xffffff, 0x000000, 0.55)
   scene.add(hemi)
@@ -490,8 +514,8 @@ export function createFightScene(container) {
     scene.fog = new Fog(new Color(t.bg), 9, 22)
     matFloor.color.set(t.ph)
     matLine.color.set(t.line)
-    matA.color.set(t.fg)
-    matB.color.set(t.muted)
+    matA.color.set(t.p1)
+    matB.color.set(t.p2)
     flashColor.set(t.fg)
     matBurst.color.set(t.fg)
     matLines.color.set(t.bg)
@@ -689,7 +713,7 @@ export function createFightScene(container) {
   }
 
   const setTheme = () => {
-    theme.current = readTheme()
+    theme.current = readTheme(container)
     if (impactState.inverted) applyInverted()
     else applyTheme()
   }
