@@ -146,10 +146,16 @@ Lock-on turning is off while pinned.
 
 ### Sounds — from the clip only
 
-Ten clips cut from the TikTok's audio (0.4 s, 4 ms fade in, 100 ms fade out, loudnorm −14 LUFS,
-mono 96k mp3) into `public/sfx/`: `thud1 thud2 thud3` (standing hits, 1.0 / 2.4 / 3.6 s), `throw`
-(4.5 s), `slam` (6.5 s), `smack1`–`smack5` (ground punches, 12.8 / 13.7 / 16.9 / 17.9 / 18.5 s). There's
-a little music under each; accepted. All in `SFX` so the soundboard has them (source `tt`, not `yt`).
+Ten clips cut from the TikTok's audio into `public/sfx/` (mono 48k 96k mp3): `thud1 thud2 thud3`
+(standing hits, 1.01 / 2.41 / 3.67 s), `throw` (4.53 s), `slam` (6.61 s), `smack1`–`smack5` (ground
+punches, 12.90 / 13.75 / 14.38 / 17.94 / 18.61 s). All in `SFX` so the soundboard has them (source `tt`, not `yt`).
+
+Recut 2026-12-17: the first cut was flat 0.4 s windows that were mostly the video's music (3–6 dB
+crest, no attack), so the hits sounded mushy. Now each clip starts on the measured transient, the
+music is spectral-subtracted using the 0.35 s just before the hit (median-smoothed mask, first ~15 ms
+left dry so the attack stays sharp), then a 30 ms hold and an exponential tail (standing 120 ms,
+throw 180 ms, slam 200 ms, ground smacks 70 ms), 35 Hz highpass, levelled on the first 150 ms with a
+−1 dBFS limiter. Crest went from ~10 dB to 15–24 dB.
 
 | event | sound |
 |---|---|
