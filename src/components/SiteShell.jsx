@@ -27,6 +27,7 @@ const getPageTitle = (pathname) => {
   if (pathname === '/admin') return 'Admin'
   if (pathname === '/binarytree') return 'Binary Tree'
   if (pathname === '/fight') return 'Fight'
+  if (pathname === '/galaga') return 'Deep Dive'
   if (pathname.startsWith('/work/')) return getProjectBySlug(pathname.slice('/work/'.length))?.title ?? 'Lost'
   return 'Lost'
 }

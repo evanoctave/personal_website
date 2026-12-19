@@ -22,6 +22,7 @@ export const EGGS = {
   noise: 'Made a noise',
   soundboard: 'Found the soundboard',
   fight: 'Picked a fight',
+  galaga: 'Went for a deep dive',
 }
 
 // KNOB: localStorage key for found eggs — renaming it resets everyone's progress
@@ -31,7 +32,7 @@ const KONAMI = ['arrowup', 'arrowup', 'arrowdown', 'arrowdown', 'arrowleft', 'ar
 // KNOB: typed secret words (lowercase letters only, 12 or shorter). what each one does is in onKey below;
 // while the last letters typed are the start of one, single-key shortcuts pause so the word can finish
 // the sound words (sfx.js SFX[*].words) and 'sounds' (opens the soundboard) count too
-const WORDS = ['evan', 'neo', 'hello', 'binarytree', 'sounds', 'fight', ...SOUND_WORDS.map(([word]) => word)]
+const WORDS = ['evan', 'neo', 'hello', 'binarytree', 'sounds', 'fight', 'galaga', ...SOUND_WORDS.map(([word]) => word)]
 const midWord = (typed) => WORDS.some((word) => {
   for (let n = Math.min(typed.length, word.length - 1); n >= 2; n -= 1) if (word.startsWith(typed.slice(-n))) return true
   return false
@@ -249,6 +250,15 @@ export function FxProvider({ children }) {
           buffer.current = ''
           pop('1v1', { x: 50, y: 45 })
           navigate('/fight')
+          return
+        }
+        // the shooter (pages/GalagaPage.jsx). the word's first letter is also the grid shortcut, so the g
+        // that started it will have flipped the dev grid on: switch it back off on the way in
+        if (buffer.current.endsWith('galaga')) {
+          buffer.current = ''
+          setGrid(false)
+          pop('dive', { x: 50, y: 45 })
+          navigate('/galaga')
           return
         }
         // the soundboard (Soundboard.jsx): every meme sound as a button

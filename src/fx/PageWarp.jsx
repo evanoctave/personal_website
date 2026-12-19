@@ -26,6 +26,7 @@ const destination = (pathname) => {
   if (pathname === '/admin') return { name: 'admin', index: -1, number: '403 / forbidden' }
   if (pathname === '/binarytree') return { name: 'binary tree', index: -1, number: '01 / 10' }
   if (pathname === '/fight') return { name: 'fight', index: -1, number: '1 v 1' }
+  if (pathname === '/galaga') return { name: 'deep dive', index: -1, number: 'stage 01' }
   return { name: 'lost', index: -1, number: '404' }
 }
 

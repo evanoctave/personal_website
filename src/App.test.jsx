@@ -308,6 +308,49 @@ describe('site', () => {
     expect(document.title).toBe('Fight | Evan Octave')
   })
 
+  it('hides /galaga behind the typed word and claims its keys', () => {
+    const played = spyAudio()
+    // muting pauses every loaded sound, which jsdom can't do
+    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    renderAt('/home')
+    ;[...'galaga'].forEach((key) => fireEvent.keyDown(window, { key }))
+    expect(document.title).toBe('Deep Dive | Evan Octave')
+    expect(JSON.parse(window.localStorage.getItem('eo-eggs'))).toContain('galaga')
+    expect(screen.getByRole('heading', { name: 'Deep Dive' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Deep Dive playfield' })).toBeInTheDocument()
+    // jsdom has no canvas: the page says so instead of a blank box
+    expect(screen.getByText(/needs a canvas/)).toBeInTheDocument()
+    // the word starts with the grid shortcut's letter; the grid it flipped on is switched back off
+    expect(document.documentElement.dataset.fxGrid).not.toBe('true')
+    // the game owns the arrows and space, by key code: it claims them so the site leaves them alone
+    const steer = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true })
+    window.dispatchEvent(steer)
+    expect(steer.fxClaimed).toBe(true)
+    const fire = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })
+    window.dispatchEvent(fire)
+    expect(fire.fxClaimed).toBe(true)
+    expect(fire.defaultPrevented).toBe(true)
+    // ...but a key it doesn't own still does its usual thing
+    fireEvent.keyDown(window, { key: 'i', code: 'KeyI' })
+    expect(document.documentElement.dataset.fxInverted).toBe('true')
+    // the buttons under the title: pause does nothing on the title screen, sound flips the site's mute
+    expect(screen.getByRole('button', { name: 'pause' })).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'sound on' }))
+    expect(screen.getByRole('button', { name: 'sound off' })).toHaveAttribute('aria-pressed', 'true')
+    expect(played()).toHaveLength(0)
+  })
+
+  it('lists galaga as a hidden page in the terminal', async () => {
+    const user = userEvent.setup()
+    renderAt('/home')
+    fireEvent.keyDown(window, { key: '/' })
+    const input = screen.getByRole('textbox')
+    await user.type(input, 'ls -a{Enter}')
+    expect(screen.getByText(/\.galaga\//)).toBeInTheDocument()
+    await user.type(input, 'cd galaga{Enter}')
+    expect(document.title).toBe('Deep Dive | Evan Octave')
+  })
+
   it('gives touch screens the site keyboard instead of the native one', () => {
     // pretend to be a phone: coarse pointer, everything else off
     vi.stubGlobal('matchMedia', (query) => ({ matches: query.includes('coarse'), addEventListener() {}, removeEventListener() {} }))

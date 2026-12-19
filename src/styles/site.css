@@ -1732,6 +1732,127 @@ main { min-height: 60vh; padding-bottom: 60px; }
   .fight-center em, .fight-prompt, .fight-combo, .fight-hp span { animation: none; }
 }
 
+/* galaga (pages/GalagaPage.jsx): "Deep Dive", the Galaga-style shooter. its own world like /fight: the
+   bottom of the sea, lit by whatever glows. palette and tokens are scoped to .galaga so nothing else on
+   the site changes. the game itself is drawn on the canvas (components/galaga/render.js has its colours). */
+.galaga {
+  /* KNOB: the deep-sea palette (OKLCH). abyss = the water, lumen = the teal glow, bloom = the pink, lure = the gold */
+  --abyss: oklch(17% 0.04 232);
+  --abyss-deep: oklch(10% 0.03 240);
+  --abyss-line: oklch(34% 0.06 220);
+  --lumen: oklch(87% 0.15 182);
+  --bloom: oklch(74% 0.2 345);
+  --lure: oklch(86% 0.15 88);
+  --foam: oklch(96% 0.02 200);
+  /* the site's tokens, re-pointed for everything inside (kbd, rules, buttons) */
+  --bg: var(--abyss);
+  --fg: var(--foam);
+  --muted: oklch(74% 0.05 215);
+  --line: var(--abyss-line);
+  --ph: var(--abyss-deep);
+  /* KNOB: the typeface for the page's labels and the canvas HUD (render.js reads --galaga-hud off the canvas).
+     Chakra Petch loads only while the page is open (GalagaPage.jsx FONT_URL); the rest are the fallbacks */
+  --galaga-hud: "Chakra Petch", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  position: relative;
+  padding-bottom: 28px;
+  color: var(--foam);
+  font-family: var(--galaga-hud);
+}
+/* the water runs edge to edge behind the page: light from the surface, dark at the bottom */
+.galaga::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: -60px;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(ellipse 60% 40% at 50% -8%, oklch(62% 0.12 200 / .4), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 8% 70%, oklch(60% 0.18 345 / .12), transparent 70%),
+    linear-gradient(var(--abyss), var(--abyss-deep));
+  /* KNOB: how far down the page the water takes to fade in under the header */
+  -webkit-mask-image: linear-gradient(transparent, #000 110px);
+  mask-image: linear-gradient(transparent, #000 110px);
+}
+.galaga h1 {
+  margin: 0 0 6px;
+  font: italic 700 clamp(3rem, 9vw, 5.4rem) / .92 var(--galaga-hud);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--foam);
+  text-shadow: 0 0 18px oklch(87% 0.15 182 / .75), 0 0 60px oklch(87% 0.15 182 / .35);
+}
+.galaga-intro { max-width: 60ch; margin-top: 14px; font: 500 15px / 1.6 var(--galaga-hud); color: var(--muted); }
+.galaga-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin: 22px 0 14px; }
+.galaga-status { margin: 0; font: 600 12px var(--galaga-hud); letter-spacing: .14em; text-transform: uppercase; color: var(--lumen); }
+.galaga-buttons { display: flex; gap: 8px; }
+.galaga-buttons button {
+  padding: 7px 14px;
+  border: 1px solid var(--abyss-line);
+  border-radius: 999px;
+  background: oklch(10% 0.03 240 / .7);
+  color: var(--foam);
+  font: 700 11px var(--galaga-hud);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, box-shadow .12s;
+}
+.galaga-buttons button:hover { border-color: var(--lumen); color: var(--lumen); }
+.galaga-buttons button[aria-pressed="true"] { border-color: var(--lure); color: var(--lure); }
+.galaga-buttons button:focus-visible { outline: 2px solid var(--lumen); outline-offset: 2px; }
+/* the tank: a 3:4 screen that never grows taller than the window, so the ship is always in view.
+   KNOB: 66svh = how much of the window's height the screen may take (as its width; height is 4/3 of that) */
+.galaga-stage {
+  position: relative;
+  width: min(100%, 66svh, 600px);
+  margin: 0 auto;
+  aspect-ratio: 3 / 4;
+  border: 1px solid oklch(87% 0.15 182 / .45);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--abyss-deep);
+  box-shadow: 0 0 0 5px oklch(10% 0.03 240 / .8), 0 0 46px oklch(87% 0.15 182 / .22), 0 30px 80px oklch(0% 0 0 / .6);
+  cursor: crosshair;
+  /* a drag on the screen steers the ship; it must not scroll the page or select text */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.galaga-stage canvas { display: block; width: 100%; height: 100%; }
+.galaga-nocanvas { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: var(--muted); font: 500 15px / 1.6 var(--galaga-hud); }
+/* the how-to: a command card under the tank */
+.galaga-keys { display: grid; gap: 8px; margin: 26px 0 0; padding-top: 16px; border-top: 1px solid var(--abyss-line); font: 500 13px / 1.75 var(--galaga-hud); color: var(--muted); }
+.galaga-keys div { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: baseline; }
+.galaga-keys dt { font: 700 12px var(--galaga-hud); letter-spacing: .16em; text-transform: uppercase; color: var(--lumen); }
+.galaga-keys dd { margin: 0; }
+.galaga-keys em { font-style: normal; color: var(--lure); }
+.galaga kbd {
+  display: inline-block;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin: 0 1px;
+  border: 1px solid oklch(87% 0.15 182 / .6);
+  border-radius: 6px;
+  background: var(--abyss-deep);
+  box-shadow: 0 0 8px oklch(87% 0.15 182 / .25);
+  font: 700 11px / 20px var(--galaga-hud);
+  color: var(--foam);
+  text-align: center;
+  vertical-align: 1px;
+}
+.galaga-touch { display: none; margin-top: 14px; font: 500 13px var(--galaga-hud); color: var(--muted); }
+@media (pointer: coarse) { .galaga-touch { display: block; } .galaga-keys div:nth-child(-n+3) { display: none; } }
+@media (max-width: 600px) {
+  /* KNOB: on phones the tank may use more of the window */
+  .galaga-stage { width: min(100%, 70svh); border-radius: 10px; }
+  .galaga-keys div { grid-template-columns: 1fr; gap: 0; }
+}
+
 /* soundboard (Soundboard.jsx): grid of meme-sound buttons in a .fx-panel */
 .fx-soundboard { width: min(560px, 100%); }
 .fx-soundboard-hint { margin: 0 0 14px; color: var(--muted); font: 13px var(--mono); }
